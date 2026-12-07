@@ -9,7 +9,6 @@ import SymboardCore
 final class WebLinkOpener {
     unowned let controller: MainWindowController
     private var model: AppModel { controller.model }
-    private var tails: [UUID: ChatTail] = [:]
     /// 콘솔마다 세션 기록에 나온 주소(Cmd+클릭한 조각을 온전한 주소로 되돌릴 때 쓴다).
     private var known: [UUID: [String]] = [:]
     /// 콘솔마다 이미 자동으로 연 주소. 같은 주소를 다시 말해도 또 열지 않는다.
@@ -117,35 +116,51 @@ final class WebLinkOpener {
     // MARK: 자동 열기
 
     /// claude 콘솔의 세션 기록에서 새 답을 읽어 주소를 모은다. 처음 읽는 기록(앱을 켰을 때 등)은 모으기만 하고 열지 않는다.
+    /// 파일 읽기와 JSON 풀기는 메인 밖 한 줄 큐(`reader`)에서 하고, 주소를 여는 것만 메인에서 한다.
     private func poll() {
-        var live = Set<UUID>()
-        let auto = ConsoleWebLinks.autoOpen(Prefs.shared)
+        guard !polling else { return }
+        var jobs: [(id: UUID, path: String)] = []
         for ws in model.state.workspaces {
             for n in ws.nodes where n.kind == .terminal {
                 guard let spec = n.terminal, spec.agent == .claude, let path = Self.transcriptPath(spec, model: model) else { continue }
-                live.insert(n.id)
-                var tail = tails[n.id] ?? ChatTail(path: path)
-                let firstRead = tails[n.id] == nil || tail.path != path
-                if tail.path != path { tail = ChatTail(path: path) }
-                let fresh = tail.readNew()
-                tails[n.id] = tail
-                let urls = fresh.filter { $0.role == "assistant" }.flatMap { ConsoleWebLinks.urls(in: $0.text) }
-                guard !urls.isEmpty else { continue }
-                ConsoleWebLinks.remember(urls, in: &known[n.id, default: []])
-                if firstRead {
-                    autoOpened[n.id, default: []].formUnion(urls)
-                    continue
-                }
-                guard auto else { continue }
-                for u in urls where !autoOpened[n.id, default: []].contains(u) {
-                    autoOpened[n.id, default: []].insert(u)
-                    if showInTile(u, from: n.id, focus: false), ws.id == model.selectedWorkspace.id {
-                        controller.chrome.flash(String(format: L("Opened %@ in a web tile"), u))
-                    }
+                jobs.append((n.id, path))
+            }
+        }
+        polling = true
+        let reader = self.reader
+        DispatchQueue.global(qos: .utility).async {
+            let found = reader.read(jobs)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.polling = false
+                    self.apply(found, live: Set(jobs.map(\.id)))
                 }
             }
         }
-        for id in tails.keys where !live.contains(id) { tails[id] = nil; known[id] = nil; autoOpened[id] = nil }
+    }
+
+    private var polling = false
+    private let reader = TranscriptReader()
+
+    private func apply(_ found: [TranscriptReader.Found], live: Set<UUID>) {
+        let auto = ConsoleWebLinks.autoOpen(Prefs.shared)
+        for f in found {
+            ConsoleWebLinks.remember(f.urls, in: &known[f.id, default: []])
+            if f.firstRead {
+                autoOpened[f.id, default: []].formUnion(f.urls)
+                continue
+            }
+            guard auto, let wsID = model.workspaceID(containing: f.id) else { continue }
+            for u in f.urls where !autoOpened[f.id, default: []].contains(u) {
+                autoOpened[f.id, default: []].insert(u)
+                if showInTile(u, from: f.id, focus: false), wsID == model.selectedWorkspace.id {
+                    controller.chrome.flash(String(format: L("Opened %@ in a web tile"), u))
+                }
+            }
+        }
+        for id in known.keys where !live.contains(id) { known[id] = nil }
+        for id in autoOpened.keys where !live.contains(id) { autoOpened[id] = nil }
     }
 
     /// claude 콘솔의 세션 기록 파일. 세션 id 를 아직 모르면 nil.
@@ -154,5 +169,37 @@ final class WebLinkOpener {
         let profile = spec.profileID.flatMap { pid in model.state.profiles.first { $0.id == pid } }
         let base = (profile?.agent == .claude ? profile?.configDir : nil) ?? (NSHomeDirectory() + "/.claude")
         return "\(base)/projects/\(LaunchPlanner.claudeProjectDirName(for: LaunchPlanner.resolvedPath(spec.cwd)))/\(sid).jsonl"
+    }
+}
+
+/// 세션 기록 따라 읽기를 메인 밖에서 한다. 한 번에 하나의 읽기만 돌므로(`polling`) 잠금은 겹침을 막는 안전장치다.
+final class TranscriptReader: @unchecked Sendable {
+    struct Found: Sendable {
+        let id: UUID
+        let urls: [String]
+        let firstRead: Bool
+    }
+
+    /// 처음 읽을 때 끝에서 이만큼만 본다. 앱을 켤 때 이미 있던 주소는 열지 않으므로(15차) 오래된 부분은 필요 없다.
+    static let firstReadLimit: UInt64 = 1 << 20
+    private var tails: [UUID: ChatTail] = [:]
+    private let lock = NSLock()
+
+    func read(_ jobs: [(id: UUID, path: String)]) -> [Found] {
+        lock.lock(); defer { lock.unlock() }
+        var out: [Found] = []
+        var live = Set<UUID>()
+        for job in jobs {
+            live.insert(job.id)
+            let old = tails[job.id]
+            let firstRead = old == nil || old?.path != job.path
+            var tail = firstRead ? ChatTail(path: job.path, firstReadLimit: Self.firstReadLimit) : old!
+            let fresh = tail.readNew()
+            tails[job.id] = tail
+            let urls = fresh.filter { $0.role == "assistant" }.flatMap { ConsoleWebLinks.urls(in: $0.text) }
+            if !urls.isEmpty { out.append(Found(id: job.id, urls: urls, firstRead: firstRead)) }
+        }
+        for id in tails.keys where !live.contains(id) { tails[id] = nil }
+        return out
     }
 }

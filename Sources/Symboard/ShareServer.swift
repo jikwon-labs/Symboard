@@ -104,9 +104,6 @@ final class ShareServer {
         tickObserver = NotificationCenter.default.addObserver(forName: .statusTick, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
-        flushTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.flush() }
-        }
         webTimer = Timer.scheduledTimer(withTimeInterval: Self.webInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.captureWebTiles() }
         }
@@ -236,6 +233,7 @@ final class ShareServer {
             v.control = control
             let key = ObjectIdentifier(conn)
             viewers[key] = v
+            startFlushTimer()
             conn.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated {
                     switch state {
@@ -619,7 +617,20 @@ final class ShareServer {
         for id in chats.keys where !live.contains(id) { chats[id] = nil }
     }
 
+    /// 콘솔 출력 묶어 보내기(0.06초). 보는 사람이 있을 때만 돈다. 예전에는 공유를 켜 두기만 해도 초당 16번 깨어났다.
+    private func startFlushTimer() {
+        guard flushTimer == nil else { return }
+        flushTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.flush() }
+        }
+    }
+
     private func flush() {
+        if viewers.isEmpty {
+            pending.removeAll()
+            flushTimer?.invalidate(); flushTimer = nil
+            return
+        }
         let batch = pending
         pending.removeAll(keepingCapacity: true)
         for v in viewers.values {
@@ -696,38 +707,6 @@ private final class Viewer {
         connection.send(content: data, completion: .contentProcessed { [connection] error in
             if error != nil { connection.cancel() }
         })
-    }
-}
-
-/// claude 세션 기록 파일 하나를 끝에서부터 따라 읽는다. 읽은 자리를 기억하고, 덜 쓴 마지막 줄은 다음에 잇는다.
-struct ChatTail {
-    let path: String
-    var offset: UInt64 = 0
-    var carry = Data()
-    /// 지금까지의 대화(마지막 ShareLink.chatHistoryLimit 줄).
-    var entries: [ShareLink.ChatEntry] = []
-
-    init(path: String) { self.path = path }
-
-    /// 새로 붙은 줄을 읽어 대화 줄로 돌려준다. 파일이 줄었으면(새로 씀) 처음부터.
-    mutating func readNew() -> [ShareLink.ChatEntry] {
-        guard let h = FileHandle(forReadingAtPath: path) else { return [] }
-        defer { try? h.close() }
-        let size = (try? h.seekToEnd()) ?? 0
-        if size < offset { offset = 0; carry = Data(); entries = [] }
-        guard size > offset else { return [] }
-        try? h.seek(toOffset: offset)
-        guard let data = try? h.readToEnd() else { return [] }
-        offset += UInt64(data.count)
-        var buf = carry + data
-        guard let lastNL = buf.lastIndex(of: 0x0A) else { carry = buf; return [] }
-        carry = buf[(lastNL + 1)...]
-        buf = buf[..<lastNL]
-        let text = String(decoding: buf, as: UTF8.self)
-        let fresh = ShareLink.chatEntries(fromJSONL: text.split(separator: "\n"))
-        entries.append(contentsOf: fresh)
-        if entries.count > ShareLink.chatHistoryLimit { entries.removeFirst(entries.count - ShareLink.chatHistoryLimit) }
-        return fresh
     }
 }
 

@@ -89,6 +89,8 @@ final class NodeRippleView: NSView {
             g.fillMode = .backwards
             g.repeatCount = .infinity
             g.isRemovedOnCompletion = false
+            // 끝없이 도는 장식이라 초당 30번이면 충분하다.
+            g.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
             ring.add(g, forKey: "symRipple")
         }
     }

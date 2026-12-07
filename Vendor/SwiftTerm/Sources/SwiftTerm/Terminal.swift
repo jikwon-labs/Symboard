@@ -5285,13 +5285,39 @@ open class Terminal {
         guard synchronizedOutputActive else {
             return
         }
+        let shown = synchronizedOutputBuffer
+        let shownWasAlternate = synchronizedOutputBufferIsAlternate
         synchronizedOutputActive = false
         synchronizedOutputBuffer = nil
         synchronizedOutputBufferIsAlternate = false
         synchronizedOutputTimeoutItem?.cancel()
         synchronizedOutputTimeoutItem = nil
-        refresh (startRow: 0, endRow: rows - 1)
+        // Symboard: 화면에 보이던 사본과 지금 버퍼를 줄마다 견줘 달라진 줄만 다시 그린다(PATCHES.md 13번).
+        // 원래는 화면 전체를 다시 그렸는데, claude 는 장면마다 동기 출력으로 감싸 보내서 스피너 한 칸에도 모든 줄을 다시 그렸다.
+        if let shown {
+            markChangedRows(shown: shown, shownWasAlternate: shownWasAlternate)
+        } else {
+            refresh (startRow: 0, endRow: rows - 1)
+        }
         tdel?.synchronizedOutputChanged(source: self, active: false)
+    }
+
+    /// Symboard: 동기 출력 동안 화면은 `shown`(시작 때 사본)을 그렸다. 시작 전에 쌓인 갱신 범위는 사본에도 들어 있어
+    /// 그대로 두고, 사본과 지금 버퍼가 다른 줄만 더한다. 크기·보는 위치·화면(일반/대체)이 다르면 전체를 그린다.
+    private func markChangedRows (shown: Buffer, shownWasAlternate: Bool)
+    {
+        let live = buffer
+        guard shownWasAlternate == isCurrentBufferAlternate,
+              shown.rows == live.rows, shown.cols == live.cols, shown.rows == rows,
+              shown.yDisp == live.yDisp,
+              shown.lines.count >= shown.yDisp + rows, live.lines.count >= live.yDisp + rows else {
+            refresh (startRow: 0, endRow: rows - 1)
+            return
+        }
+        let top = live.yDisp
+        for row in 0..<rows where !shown.lines[top + row].sameContent(as: live.lines[top + row]) {
+            updateRange (row)
+        }
     }
 
     private func scheduleSynchronizedOutputTimeout ()

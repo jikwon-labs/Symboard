@@ -13,12 +13,36 @@ final class ImageContent: NodeContent {
         nodeID = node.id
         self.model = model
         markup = ImageMarkupView()
-        markup.image = node.text.flatMap { NSImage(contentsOfFile: $0) }
+        markup.image = node.text.flatMap { Self.loadImage(path: $0) }
         markup.strokes = node.strokes ?? []
         markup.onStroke = { [weak self] s in
             guard let self else { return }
             self.model.mutateNode(self.nodeID) { $0.strokes = ($0.strokes ?? []) + [s] }
         }
+    }
+
+    /// 긴 변이 이만큼(화소)을 넘는 그림은 줄여서 들고 있는다. 스크린샷·사진 원본(수천 화소)을 그대로 풀어 두면
+    /// 노드 하나에 수십 MB 를 먹고, 다시 그릴 때마다 CPU 가 큰 그림을 줄였다. 노드를 크게 키워 봐도 2배 화면에서 충분한 크기다.
+    static let maxPixel = 2400
+
+    static func loadImage(path: String) -> NSImage? {
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard let src = CGImageSourceCreateWithURL(url, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int else {
+            return NSImage(contentsOfFile: path)
+        }
+        // 작은 그림, 움직이는 그림(GIF 등 여러 장)은 예전처럼 그대로 연다.
+        guard max(w, h) > maxPixel, CGImageSourceGetCount(src) == 1 else { return NSImage(contentsOfFile: path) }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return NSImage(contentsOfFile: path) }
+        // 크기(포인트)는 줄인 화소 그대로 둔다. 노드 안에서 비율만 쓰므로(imageRect) 보이는 모양은 같다.
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 
     func sync(node: BoardNode) {

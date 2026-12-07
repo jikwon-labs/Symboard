@@ -55,7 +55,8 @@ class CaretView: NSView, CALayerDelegate {
     func updateCursorStyle () {
         switch style {
         case .blinkUnderline, .blinkBlock, .blinkBar:
-            updateAnimation(to: true)
+            // Symboard: 초점이 있는 터미널만 깜빡인다(PATCHES.md 13번). 보이는 콘솔마다 깜빡임이 끝없이 돌며 화면을 다시 합성했다.
+            updateAnimation(to: focused || !tracksFocus)
         case .steadyBar, .steadyBlock, .steadyUnderline:
             updateAnimation(to: false)
         }
@@ -100,7 +101,7 @@ class CaretView: NSView, CALayerDelegate {
 
     public var focused: Bool = false {
         didSet {
-            updateView()
+            if oldValue != focused { updateCursorStyle() } else { updateView() }
         }
     }
 

@@ -174,10 +174,12 @@ final class LoopRunner: ObservableObject {
         session.outputListeners[ruleID] = { [weak self] text in
             guard let self else { return }
             let key = Key(rule: ruleID, node: nid)
-            guard var rt = self.runtimes[key] else { return }
-            rt.pending += text
-            if rt.pending.utf8.count > 24_000 { rt.pending = String(rt.pending.suffix(4000)) }
-            self.runtimes[key] = rt
+            guard self.runtimes[key] != nil else { return }
+            // 사전 안에서 바로 덧붙인다. 꺼내서 고친 뒤 다시 넣으면 조각마다 대기 글 전체(최대 24KB)를 복사했다.
+            self.runtimes[key]!.pending += text
+            if self.runtimes[key]!.pending.utf8.count > 24_000 {
+                self.runtimes[key]!.pending = String(self.runtimes[key]!.pending.suffix(4000))
+            }
         }
     }
 

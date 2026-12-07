@@ -104,10 +104,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         // 알약이 CLI 와 같은 시각·% 를 보이도록 /usage 도 읽는다(질문 아님). 창이 먼저 뜨게 조금 늦춘다.
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.model.usage.refreshLimitsIfStale() }
         // 5시간 묶음이 끝나고 새로 시작한 것도 알약에 보이게 가끔 다시 훑는다.
+        // 앱을 쓰지 않는 동안은 건너뛴다. /usage 읽기는 매번 claude 를 숨은 터미널로 새로 띄워서, 뒤에 둔 채로도 하루 백 번 가까이 떴다.
+        // 다시 앞으로 오면 바로 한 번 본다(아래 didBecomeActive).
         usageTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.model.usage.refresh()
-                self?.model.usage.refreshLimitsIfStale()
+                guard let self, NSApp.isActive, self.window?.occlusionState.contains(.visible) == true else { return }
+                self.model.usage.refresh()
+                self.model.usage.refreshLimitsIfStale()
             }
         }
         showWorkspace(model.selectedWorkspace.id)
@@ -125,11 +128,20 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
             }
         }
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshGit() }
+            MainActor.assumeIsolated {
+                self?.refreshGit()
+                self?.refreshUsageIfStale()
+            }
         })
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    /// 앞으로 돌아왔을 때 마지막 훑기에서 5분이 지났으면 사용량을 다시 본다(/usage 는 refreshLimitsIfStale 이 15분 규칙으로 거른다).
+    private func refreshUsageIfStale() {
+        if Date().timeIntervalSince(model.usage.scannedAt ?? .distantPast) >= 300 { model.usage.refresh() }
+        model.usage.refreshLimitsIfStale()
+    }
 
     /// 지금 프로젝트 폴더. 새 노드의 기본 작업 폴더가 된다.
     var projectPath: String { model.selectedWorkspace.projectPath ?? NewTerminalDialog.lastCwd }
@@ -518,9 +530,28 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         // 보는 위치는 움직임이 멎은 뒤 한 번만 모델에 적는다. 예전에는 상태 틱(1초)마다 적어,
         // 움직이는 동안 매초 상태 알림·저장·되돌리기 비교가 돌았다.
         viewportWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.captureViewports() }
+        updateWebVisibility(hideOffscreen: false)
+        let work = DispatchWorkItem { [weak self] in
+            self?.captureViewports()
+            self?.updateWebVisibility(hideOffscreen: true)
+        }
         viewportWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
+    }
+
+    /// 화면에 들어온 웹 타일은 바로 보이고, 화면 밖이거나 25% 아래로 축소된 타일은 움직임이 멎은 뒤 페이지를 숨긴다.
+    /// 숨긴 페이지는 WebKit 이 애니메이션·타이머·화면 갱신을 멈춘다. 공유 중에는 웹 타일 사진을 떠야 해서 숨기지 않는다.
+    private func updateWebVisibility(hideOffscreen: Bool) {
+        guard let canvas = currentCanvas else { return }
+        let visible = scrollView.documentVisibleRect
+        let tiny = scrollView.magnification < 0.25
+        let sharing = model.share.isActive
+        for v in canvas.nodeViews.values {
+            guard let web = v.content as? WebContent else { continue }
+            let on = sharing || (!tiny && v.frame.intersects(visible))
+            if on { if web.isPageHidden { web.setOnscreen(true) } }
+            else if hideOffscreen { web.setOnscreen(false) }
+        }
     }
 
     // MARK: 작업공간

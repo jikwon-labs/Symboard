@@ -140,6 +140,9 @@ final class Client {
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        // 보내는 버퍼를 1MB 로. 기본(8KB)이면 많이 출력할 때 앱이 7KB 마다 깨어나 조각마다 화면·리스너를 돌렸다.
+        var sndbuf: Int32 = 1 << 20
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, socklen_t(MemoryLayout<Int32>.size))
     }
 
     func start() {

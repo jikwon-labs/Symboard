@@ -69,6 +69,23 @@ public final class BufferLine: CustomDebugStringConvertible {
         Array(data[0..<dataSize])
     }
 
+    /// Symboard: 화면에 보이는 내용이 같은지(글자·폭·링크·속성, 줄 모양). 그림이 붙은 줄은 늘 다르다고 본다(PATCHES.md 13번).
+    func sameContent (as other: BufferLine) -> Bool
+    {
+        if self === other { return true }
+        guard dataSize == other.dataSize, isWrapped == other.isWrapped, renderMode == other.renderMode,
+              images == nil, other.images == nil else {
+            return false
+        }
+        for i in 0..<dataSize {
+            let a = data[i], b = other.data[i]
+            if a.code != b.code || a.width != b.width || a.payload.code != b.payload.code || a.attribute != b.attribute {
+                return false
+            }
+        }
+        return true
+    }
+
     /// Accesses the CharIndex at the specified position
     public subscript (index : Int /*, callingMethod: String = #function */) -> CharData {
         get {

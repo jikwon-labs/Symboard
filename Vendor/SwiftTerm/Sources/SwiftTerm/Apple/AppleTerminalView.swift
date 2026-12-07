@@ -1408,6 +1408,18 @@ extension TerminalView {
         let buffer = terminal.displayBuffer
         let vy = buffer.yBase + buffer.y
         
+        #if os(macOS)
+        // Symboard: 커서 뷰는 붙여 둔 채 레이어만 숨긴다(PATCHES.md 13번). 떼고 붙일 때마다 AppKit 이 창의 레이어 트리를
+        // 다시 만들었는데, claude 는 장면마다 커서를 숨겼다 보여서 콘솔이 일하는 내내 메인 스레드를 썼다.
+        if caretView.superview !== self {
+            addSubview(caretView)
+        }
+        if vy >= buffer.yDisp + buffer.rows || terminal.cursorHidden {
+            setCaretShown(false)
+            return
+        }
+        setCaretShown(true)
+        #else
         if vy >= buffer.yDisp + buffer.rows {
             caretView.removeFromSuperview()
             return
@@ -1416,6 +1428,7 @@ extension TerminalView {
         } else if terminal.cursorHidden == true && caretView.superview == self {
             caretView.removeFromSuperview()
         }
+        #endif
         let doublePosition = buffer.lines [vy].renderMode == .single ? 1.0 : 2.0
         #if os(iOS) || os(visionOS)
         let offset = (cellDimension.height * (CGFloat(buffer.y+(buffer.yBase))))

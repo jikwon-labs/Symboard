@@ -238,9 +238,11 @@ final class LinksView: NSView {
             let path = Self.arrowPath(route.points.map { CGPoint(x: $0.x, y: $0.y) })
             let mid = CGPoint(x: route.label.x, y: route.label.y)
             let shape = arrows[id]?.0 ?? CAShapeLayer()
-            shape.path = path
+            let stroke = Theme.resolved(Theme.ink(color) ?? Theme.text).cgColor
+            // 상태 틱(1초)마다 불리므로 같은 값이면 다시 넣지 않는다. 넣으면 층이 매번 다시 그려졌다.
+            if shape.path != path { shape.path = path }
+            if shape.strokeColor != stroke { shape.strokeColor = stroke }
             shape.fillColor = nil
-            shape.strokeColor = Theme.resolved(Theme.ink(color) ?? Theme.text).cgColor
             shape.lineWidth = 2
             shape.lineCap = .round
             shape.lineJoin = .round
@@ -249,14 +251,17 @@ final class LinksView: NSView {
             if let label, !label.isEmpty {
                 let t = text ?? CATextLayer()
                 // 층 글자는 동적 색을 그릴 때 다시 풀지 않으므로 지금 모드의 색으로 고정해 넣는다(모드가 바뀌면 다시 불린다).
-                t.string = NSAttributedString(string: label, attributes: [.font: Theme.handwriting(size: 15), .foregroundColor: Theme.resolved(Theme.text)])
+                let string = NSAttributedString(string: label, attributes: [.font: Theme.handwriting(size: 15), .foregroundColor: Theme.resolved(Theme.text)])
+                if (t.string as? NSAttributedString) != string { t.string = string }
                 t.contentsScale = 2
                 t.alignmentMode = .center
                 // 이름표는 선 가운데에 바탕을 깔고 얹는다(선과 글자가 겹쳐 안 읽히던 것).
-                t.backgroundColor = Theme.resolved(Theme.canvas).cgColor
+                let bg = Theme.resolved(Theme.canvas).cgColor
+                if t.backgroundColor != bg { t.backgroundColor = bg }
                 t.cornerRadius = 5
                 let size = (label as NSString).size(withAttributes: [.font: Theme.handwriting(size: 15)])
-                t.frame = CGRect(x: mid.x - size.width / 2 - 6, y: mid.y - size.height / 2 - 1, width: size.width + 12, height: size.height + 2)
+                let frame = CGRect(x: mid.x - size.width / 2 - 6, y: mid.y - size.height / 2 - 1, width: size.width + 12, height: size.height + 2)
+                if t.frame != frame { t.frame = frame }
                 if t.superlayer == nil { root.addSublayer(t) }
                 text = t
             }
@@ -324,6 +329,8 @@ final class LinksView: NSView {
             let len = ArrowRouter.length(pts)
             anim.duration = max(1.6, Double(len) / 140)
             anim.repeatCount = .infinity
+            // 끝없이 도는 장식이라 초당 30번이면 충분하다(화면 합성 횟수를 절반으로).
+            anim.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
             dot.add(anim, forKey: "flow")
             layers[id] = (shape, dot, path, rest)
         }

@@ -223,10 +223,13 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     }
     
     func setupFocusNotification() {
+        // Symboard: 자기 창의 알림만 본다(PATCHES.md 13번). 원래는 어느 창이든 앞으로 오면 모든 터미널의 커서 깜빡임을 다시 켰다.
         becomeMainObserver = NotificationCenter.default.addObserver(forName: .init("NSWindowDidBecomeMainNotification"), object: nil, queue: nil) { [unowned self] notification in
+            guard (notification.object as AnyObject?) === self.window else { return }
             self.caretView.updateCursorStyle()
         }
         resignMainObserver = NotificationCenter.default.addObserver(forName: .init("NSWindowDidResignMainNotification"), object: nil, queue: nil) { [unowned self] notification in
+            guard (notification.object as AnyObject?) === self.window else { return }
             self.caretView.disableAnimations()
             self.caretView.updateView()
         }
@@ -1702,14 +1705,22 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         return stripe
     }
     
+    // Symboard: 떼고 붙이지 않고 레이어만 숨긴다(PATCHES.md 13번). 자리는 다음 화면 갱신의 updateCursorPosition 이 맞춘다.
     open func showCursor(source: Terminal) {
         if caretView.superview == nil {
             addSubview(caretView)
         }
+        setCaretShown(true)
     }
 
     open func hideCursor(source: Terminal) {
-        caretView.removeFromSuperview()
+        setCaretShown(false)
+    }
+
+    /// Symboard: 커서를 보이거나 숨긴다. 같은 값이면 아무것도 하지 않는다.
+    func setCaretShown(_ shown: Bool) {
+        guard let layer = caretView.layer, layer.isHidden == shown else { return }
+        layer.isHidden = !shown
     }
     
     open func cursorStyleChanged (source: Terminal, newStyle: CursorStyle) {

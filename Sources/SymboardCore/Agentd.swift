@@ -73,6 +73,27 @@ public struct AgentdFrame: Equatable, Sendable {
 }
 
 /// 소켓에서 읽은 조각을 모아 프레임으로 자른다.
+extension AgentdFrame {
+    /// 한 번에 읽은 프레임들에서 같은 콘솔의 output 이 이어지면 하나로 합친다. 순서는 그대로다.
+    /// 앱은 output 하나마다 터미널 해석·글 걷어내기·리스너를 돌려서, 작은 조각이 많을수록 느렸다(PTY 는 한 번에 1KB 까지만 준다).
+    /// 앱 안에서만 쓰고 소켓 약속은 바꾸지 않는다.
+    public static func mergingOutput(_ frames: [AgentdFrame]) -> [AgentdFrame] {
+        guard frames.count > 1 else { return frames }
+        var out: [AgentdFrame] = []
+        out.reserveCapacity(frames.count)
+        for f in frames {
+            // 마지막 프레임을 지역 변수로 꺼내 두면 payload 를 함께 붙잡아, 붙일 때마다 모은 데이터를 통째로 복사한다.
+            let i = out.count - 1
+            if f.rawKind == Kind.output.rawValue, i >= 0, out[i].rawKind == f.rawKind, out[i].id == f.id {
+                out[i].payload.append(f.payload)
+            } else {
+                out.append(f)
+            }
+        }
+        return out
+    }
+}
+
 public struct AgentdFrameReader: Sendable {
     public enum ReadError: Error, Equatable { case tooLarge(Int) }
     private var buffer = Data()

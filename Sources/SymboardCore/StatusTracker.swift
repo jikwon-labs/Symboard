@@ -94,8 +94,13 @@ public struct StatusTracker: Sendable {
     /// 화면 글자와 지난 판정을 함께 써서 최종 상태를 낸다. 1초마다 한 번 부른다.
     /// - screen: 터미널에 지금 보이는 글자. 선택을 기다리는 화면이면 훅 신호가 없어도 `.waiting`.
     public mutating func resolve(now: Date = Date(), shellAtPrompt: Bool? = nil, screen: String? = nil) -> NodeStatus {
+        resolve(now: now, shellAtPrompt: shellAtPrompt, waitingForChoice: { screen.map(PromptDetector.isWaitingForChoice) ?? false })
+    }
+
+    /// 화면 판정을 미리 해 둔 값(또는 필요할 때만 하는 판정)으로 받는다. 화면이 그대로면 지난 판정을 다시 쓰려고 둔다.
+    public mutating func resolve(now: Date = Date(), shellAtPrompt: Bool? = nil, waitingForChoice: () -> Bool) -> NodeStatus {
         var st = status(now: now, shellAtPrompt: shellAtPrompt)
-        if st != .exited, shellAtPrompt == nil, let screen, PromptDetector.isWaitingForChoice(screen) {
+        if st != .exited, shellAtPrompt == nil, waitingForChoice() {
             st = .waiting
         }
         // 일반 셸은 명령 하나하나가 일이라 Done 을 쓰지 않는다.
@@ -153,9 +158,10 @@ public enum PromptDetector {
             guard let dot = t.firstIndex(of: "."), dot > t.startIndex, t[t.startIndex..<dot].allSatisfy(\.isNumber) else { return false }
             return t[t.index(after: dot)...].hasPrefix(" ")
         }
-        let lower = tail.map { $0.lowercased() }
-        let hasHint = lower.contains { l in hintPatterns.contains { l.contains($0) } }
-        let hasQuestion = lower.contains { l in questionPatterns.contains { l.contains($0) } }
+        // 문구는 줄바꿈을 품지 않으므로 줄마다 찾는 대신 합친 글에서 문구마다 한 번만 찾는다(줄 수 × 문구 수 → 문구 수).
+        let lower = tail.joined(separator: "\n").lowercased()
+        let hasHint = hintPatterns.contains { lower.contains($0) }
+        let hasQuestion = questionPatterns.contains { lower.contains($0) }
         if !selected.isEmpty && hasHint { return true }
         // 고르는 표시가 번호 붙은 선택지 위에 있으면 안내 줄이 없어도 메뉴다(codex 데몬 설정 화면).
         let selectedNumbered = selected.contains { l in numbered.contains(l) }

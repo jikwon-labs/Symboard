@@ -186,12 +186,20 @@ final class UsageStore: ObservableObject {
             lock.lock(); perFile[i] = recs; lock.unlock()
         }
         fileCache.prune(keeping: Set(jobs.map(\.path)))
-        if let cacheURL, fileCache.dirty { try? fileCache.save(to: cacheURL) }
+        // 앱을 켠 뒤 처음 한 번은 바로 쓰고, 그 뒤로는 한 시간에 한 번만 쓴다. 남은 것은 앱을 끌 때 쓴다(saveCacheIfDirty).
+        if let cacheURL { try? fileCache.saveIfDue(to: cacheURL, every: Self.cacheSaveInterval) }
         return (UsageFileCache.merge(perFile), jobs.count)
     }
 
     /// 로그 파일별로 읽은 결과(바뀌지 않은 파일은 다시 읽지 않는다).
     nonisolated static let fileCache = UsageFileCache()
+    nonisolated static let cacheSaveInterval: TimeInterval = 3600
+
+    /// 앱을 끌 때: 아직 쓰지 않은 변경을 남긴다.
+    func saveCacheIfDirty() {
+        guard Self.cacheLoaded, Self.fileCache.dirty else { return }
+        try? Self.fileCache.save(to: model.store.directory.appendingPathComponent("usage-cache.json"))
+    }
 
     /// 위쪽 알약: claude `/usage` 의 세션 % 와 초기화 시각. 그 값이 없거나 지났으면 가장 가까운 5시간 묶음 끝(짐작).
     /// 아직 훑기 전이면 지난번에 구한 묶음 끝(prefs.json)을 쓴다.

@@ -499,9 +499,22 @@ public final class UsageFileCache: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// 마지막으로 디스크에 쓴 때(이번 실행에서).
+    public private(set) var lastSaved: Date?
+
+    /// 바뀐 것이 있고, 이번 실행에서 아직 안 썼거나 마지막으로 쓴 지 every 초가 지났을 때만 쓴다. 썼으면 참.
+    /// 일하는 claude 세션 로그는 늘 자라서 5분마다 훑을 때마다 dirty 가 켜지고, 수십 MB 를 매번 다시 썼다.
+    @discardableResult
+    public func saveIfDue(to url: URL, every: TimeInterval, now: Date = Date()) throws -> Bool {
+        lock.lock(); let due = dirty && (lastSaved.map { now.timeIntervalSince($0) >= every } ?? true); lock.unlock()
+        guard due else { return false }
+        try save(to: url, now: now)
+        return true
+    }
+
     /// 디스크에 남겨 다음 실행에서 수 GB 로그를 다시 읽지 않게 한다.
-    public func save(to url: URL) throws {
-        lock.lock(); let snapshot = entries; dirty = false; lock.unlock()
+    public func save(to url: URL, now: Date = Date()) throws {
+        lock.lock(); let snapshot = entries; dirty = false; lastSaved = now; lock.unlock()
         let data = try JSONEncoder().encode(snapshot)
         try data.write(to: url, options: .atomic)
     }

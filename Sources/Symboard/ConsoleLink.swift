@@ -361,7 +361,7 @@ final class AgentdHost {
         guard n > 0 else { return }
         let chunk = readBuffer.withUnsafeBytes { Data($0[0..<n]) }
         guard let frames = try? reader.feed(chunk) else { disconnect(); return }
-        for f in frames { links[f.id]?.link?.received(f) }
+        for f in AgentdFrame.mergingOutput(frames) { links[f.id]?.link?.received(f) }
     }
 
     func send(_ frame: AgentdFrame) {

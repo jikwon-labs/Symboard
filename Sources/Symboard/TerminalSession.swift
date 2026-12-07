@@ -239,10 +239,24 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         pollStatusFile()
         if isPlainShell { return tracker.resolve(now: now, shellAtPrompt: shellAtPrompt()) }
         if view.window?.firstResponder === view { tracker.acknowledge() }
-        let st = tracker.resolve(now: now, screen: running ? screenText() : nil)
+        // 화면 글자 판정은 새 출력·크기 변화가 있을 때만 다시 한다. 쉬는 콘솔은 매초 화면 전체를 글로 바꾸지 않는다.
+        let isRunning = running
+        let st = tracker.resolve(now: now) { [self] in
+            guard isRunning else { return false }
+            if screenDirty || cachedWaiting == nil {
+                screenDirty = false
+                cachedWaiting = PromptDetector.isWaitingForChoice(screenText())
+            }
+            return cachedWaiting ?? false
+        }
         lastResolved = st
         return st
     }
+
+    /// 지난 판정 뒤로 화면이 바뀌었을 수 있다(출력·크기 변화).
+    private var screenDirty = true
+    private var cachedWaiting: Bool?
+    func markScreenDirty() { screenDirty = true }
 
     /// 마지막 최종 판정(넘겨주기·디버그용).
     private(set) var lastResolved: NodeStatus?
@@ -283,9 +297,11 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     }
 
     private func pollStatusFile() {
-        guard tracker.usesHooks,
-              let attrs = try? FileManager.default.attributesOfItem(atPath: statusFile.path),
-              let mtime = attrs[.modificationDate] as? Date, mtime != statusMTime else { return }
+        // 매초 콘솔마다 부르므로 FileManager(속성 사전을 만든다) 대신 stat 한 번으로 본다.
+        var st = stat()
+        guard tracker.usesHooks, stat(statusFile.path, &st) == 0 else { return }
+        let mtime = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec) + TimeInterval(st.st_mtimespec.tv_nsec) / 1e9)
+        guard mtime != statusMTime else { return }
         statusMTime = mtime
         if let word = try? String(contentsOf: statusFile, encoding: .utf8),
            let state = HookState(rawValue: word.trimmingCharacters(in: .whitespacesAndNewlines)) {
@@ -305,6 +321,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
 
     private func received(_ slice: ArraySlice<UInt8>, replay: Bool) {
         view.feed(byteArray: slice)
+        screenDirty = true
         // 다시 붙을 때 받은 지난 출력은 "지금 일하는 중" 으로 치지 않는다.
         if !replay { tracker.noteOutput() }
         // 보기 전용 공유: 지난 출력도 다시 보여 줄 기록에는 넣고, 실시간으로 보내는 것은 새 출력만.
@@ -340,7 +357,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     // MARK: TerminalViewDelegate
 
     nonisolated func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-        MainActor.assumeIsolated { scheduleResize(cols: newCols, rows: newRows) }
+        MainActor.assumeIsolated { screenDirty = true; scheduleResize(cols: newCols, rows: newRows) }
     }
 
     /// 마지막으로 정한 콘솔 크기(아직 프로세스에 알리지 않은 것).
@@ -389,7 +406,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     }
 
     nonisolated func scrolled(source: TerminalView, position: Double) {
-        MainActor.assumeIsolated { view.onScrolled?() }
+        MainActor.assumeIsolated { screenDirty = true; view.onScrolled?() }
     }
 
     /// OSC 8 링크 Cmd+클릭(15차): 앱 안 웹 타일로, Shift 를 같이 누르면 기본 브라우저로.

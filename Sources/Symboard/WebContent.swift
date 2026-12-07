@@ -36,6 +36,8 @@ final class WebContent: NSObject, NodeContent, WKNavigationDelegate, WKUIDelegat
     private let startHost: NSView
     private let stage = FlippedView()
     private var views: [WKWebView] = []
+    /// 아직 불러오지 않은 탭의 주소(처음 보여 줄 때 불러온다).
+    private var deferredLoads: [ObjectIdentifier: String] = [:]
     var view: NSView { container }
     static let barHeight: CGFloat = 68
 
@@ -60,7 +62,12 @@ final class WebContent: NSObject, NodeContent, WKNavigationDelegate, WKUIDelegat
         container.addSubview(stage)
         container.addSubview(startHost)
         container.addSubview(chromeHost)
-        for url in state.tabs { views.append(makeWebView(load: url)) }
+        // 지금 탭만 바로 불러오고, 나머지 탭은 처음 볼 때 불러온다. 탭마다 페이지 프로세스가 하나씩 떠서 메모리를 먹었다.
+        for (i, url) in state.tabs.enumerated() {
+            let w = makeWebView(load: i == state.active ? url : "")
+            if i != state.active, !url.isEmpty { deferredLoads[ObjectIdentifier(w)] = url }
+            views.append(w)
+        }
         container.onLayout = { [weak self] _ in self?.layoutStage() }
         show(tab: state.active)
     }
@@ -101,6 +108,15 @@ final class WebContent: NSObject, NodeContent, WKNavigationDelegate, WKUIDelegat
         }
     }
 
+    /// 화면 밖이거나 아주 작게 축소된 타일은 페이지를 숨긴다. WebKit 이 숨긴 페이지의 애니메이션·타이머·화면 갱신을 멈춘다.
+    /// 숨김 값이 바뀔 때만 넣는다(같은 값을 다시 넣어도 레이어 트리를 건드리지 않게).
+    func setOnscreen(_ on: Bool) {
+        let hide = !on
+        if webView.isHidden != hide { webView.isHidden = hide }
+    }
+
+    var isPageHidden: Bool { webView.isHidden }
+
     // MARK: 배치
 
     private func layoutStage() {
@@ -123,6 +139,10 @@ final class WebContent: NSObject, NodeContent, WKNavigationDelegate, WKUIDelegat
         guard views.indices.contains(i) else { return }
         for v in views where v.superview != nil { v.removeFromSuperview() }
         state.active = i
+        if let url = deferredLoads.removeValue(forKey: ObjectIdentifier(views[i])), let u = URL(string: url) {
+            views[i].load(URLRequest(url: u))
+        }
+        if views[i].isHidden { views[i].isHidden = false }
         stage.addSubview(views[i])
         state.address = state.tabs[i]
         startHost.isHidden = !state.tabs[i].isEmpty
@@ -177,6 +197,7 @@ final class WebContent: NSObject, NodeContent, WKNavigationDelegate, WKUIDelegat
     func closeTab(_ i: Int) {
         guard state.tabs.count > 1, views.indices.contains(i) else { return }
         views[i].removeFromSuperview()
+        deferredLoads[ObjectIdentifier(views[i])] = nil
         views.remove(at: i)
         state.tabs.remove(at: i)
         state.titles.remove(at: i)
