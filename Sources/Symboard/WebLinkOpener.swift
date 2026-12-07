@@ -27,6 +27,10 @@ final class WebLinkOpener {
 
     /// 콘솔 줄에서 Cmd+클릭한 자리. 주소가 아니면 아무것도 하지 않는다.
     func commandClick(text: String, index: Int, in consoleID: UUID, external: Bool) {
+        if let path = ConsoleImageLinks.path(at: index, in: text) {
+            openImage(path, from: consoleID, external: external)
+            return
+        }
         guard let url = ConsoleWebLinks.url(at: index, in: text, known: known[consoleID] ?? []) else { return }
         open(url, from: consoleID, external: external)
     }
@@ -107,7 +111,7 @@ final class WebLinkOpener {
         return true
     }
 
-    private func reveal(_ id: UUID, in wsID: UUID) {
+    func reveal(_ id: UUID, in wsID: UUID) {
         guard wsID == model.selectedWorkspace.id, let n = model.node(id) else { return }
         controller.currentCanvas?.select(id)
         controller.glideReveal([n.frame])
