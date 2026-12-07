@@ -24,7 +24,7 @@ import Testing
         let p = BoardTools.systemPrompt(for: .ceo)
         #expect(p == Crew.ceo.systemPrompt)
         #expect(p.contains("only when they are really needed") && p.contains("Never open every role"))
-        #expect(p.contains("why it is needed") && p.contains("one console per role") && p.contains("two rounds"))
+        #expect(p.contains("why it is needed") && p.contains("one console per role") && p.contains("after two attempts"))
         #expect(p.contains(WorkerReport.tag) && p.contains("could not confirm") && p.contains("send_to_console"))
         for c in Crew.staff { #expect(p.contains("\"\(c.rawValue)\"")) }
     }
@@ -46,6 +46,30 @@ import Testing
             #expect(p.contains("add_note") && p.contains("limit") && !p.contains("\\\n"))
         }
         #expect(BoardTools.claudeArgs(configPath: "/x", role: .crew(.cto)).last == Crew.cto.systemPrompt)
+    }
+
+    /// AI 티(근거 없는 수치, 기억으로 쓴 레퍼런스, 뭉뚱그린 값, 요청 밖 작업, 돌리지 않은 검사)를 막는 문장이 남아 있는지.
+    @Test func promptsGuardAgainstGenericOutput() {
+        for c in Crew.staff {
+            let p = c.systemPrompt
+            #expect(p.contains("Claim a check only if a tool result") && p.contains("result in the first sentence"))
+            #expect(p.contains("no filler adjectives") && p.contains("at the scope asked"))
+        }
+        let planner = Crew.planner.systemPrompt
+        #expect(planner.contains("not by itself a reason") && planner.contains("non-goals") && planner.contains("including doing nothing"))
+        #expect(planner.contains("still be true of a different product"))
+        let designer = Crew.designer.systemPrompt
+        #expect(designer.contains("from memory is not a reference") && designer.contains("exact values") && designer.contains("who uses this screen"))
+        let fe = Crew.frontend.systemPrompt
+        #expect(fe.contains("nothing more") && fe.contains("never as raw HTML") && fe.contains("Add no new library"))
+        let be = Crew.backend.systemPrompt
+        #expect(be.contains("never edit, delete or skip an existing test") && be.contains("smallest change"))
+        let cto = Crew.cto.systemPrompt
+        #expect(cto.contains("concrete failure") && cto.contains("unchecked until you confirm") && cto.contains("reproduced by running"))
+        let ceo = Crew.ceo.systemPrompt
+        #expect(ceo.contains("inspect it before it reaches the user") && ceo.contains("do not pass a flawed result"))
+        #expect(ceo.contains("one or two lines") && ceo.contains("really theirs"))
+        #expect(ceo.contains("leave the answer to the role") && ceo.contains("send it back with send_to_console") && ceo.contains("what done looks like"))
     }
 
     @Test func spawnToolOffersRolesAndReferencesTool() throws {
