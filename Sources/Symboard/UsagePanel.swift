@@ -119,7 +119,11 @@ final class UsageStore: ObservableObject {
         let cacheURL = model.store.directory.appendingPathComponent("usage-cache.json")
         Task.detached(priority: .utility) {
             let result = Self.scan(claudeRoots: r.claude, codexRoots: r.codex, days: 365, cacheURL: cacheURL)
+            // 사용량 창이 들고 있는 사본이라, 덧붙이며 늘어난 남는 칸이 없게 먼저 개수만큼 잡는다(성능 점검 5차).
+            var counts: [AgentKind: Int] = [:]
+            for rec in result.records { counts[rec.agent, default: 0] += 1 }
             var grouped: [AgentKind: [UsageRecord]] = [:]
+            for (agent, n) in counts { var a: [UsageRecord] = []; a.reserveCapacity(n); grouped[agent] = a }
             for rec in result.records { grouped[rec.agent, default: []].append(rec) }
             var stats: [AgentKind: UsageStats] = [:]
             for (k, v) in grouped { stats[k] = UsageStats.compute(v) }

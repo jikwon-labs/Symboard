@@ -28,6 +28,18 @@ enum Corner {
     case br
 }
 
+/// Symboard: 테두리 칸의 직사각형을 모았다가 한 번에 칠한다(PATCHES.md 16번).
+/// 줄 하나의 같은 색 테두리 글자가 칸마다 fill 을 두 번씩 부르던 것을 묶는다. 불투명한 색일 때만 쓴다
+/// (겹치는 직사각형이 반투명이면 따로 칠할 때와 결과가 다르다).
+final class BoxRectBatch {
+    var rects: [CGRect] = []
+    func flush(_ context: CGContext) {
+        guard !rects.isEmpty else { return }
+        context.fill(rects)
+        rects.removeAll(keepingCapacity: true)
+    }
+}
+
 struct BoxDrawingCanvas {
     let context: CGContext
     let origin: CGPoint
@@ -36,6 +48,7 @@ struct BoxDrawingCanvas {
     let scale: CGFloat
     let cellSize: CGSize
     let minStrokeThicknessPx: Int
+    var batch: BoxRectBatch? = nil
 
     func box(_ x0: Int, _ y0: Int, _ x1: Int, _ y1: Int) {
         let clampedX0 = max(0, min(cellWidthPx, x0))
@@ -49,7 +62,17 @@ struct BoxDrawingCanvas {
         let y = origin.y + cellSize.height - CGFloat(clampedY1) / scale
         let width = CGFloat(clampedX1 - clampedX0) / scale
         let height = CGFloat(clampedY1 - clampedY0) / scale
-        context.fill(CGRect(x: x, y: y, width: width, height: height))
+        let rect = CGRect(x: x, y: y, width: width, height: height)
+        if let batch {
+            batch.rects.append(rect)
+        } else {
+            context.fill(rect)
+        }
+    }
+
+    /// 모아 둔 직사각형을 칠한다. 직사각형이 아닌 것(선·호)을 그리기 전에 불러 순서를 지킨다.
+    func flushBatch() {
+        batch?.flush(context)
     }
 
     func point(x: Double, y: Double) -> CGPoint {
@@ -58,6 +81,7 @@ struct BoxDrawingCanvas {
     }
 
     func line(from start: CGPoint, to end: CGPoint, thicknessPx: Int) {
+        flushBatch()
         let path = CGMutablePath()
         path.move(to: start)
         path.addLine(to: end)
@@ -84,6 +108,21 @@ struct BoxDrawingRenderer {
                      scale: CGFloat,
                      color: TTColor,
                      baseThicknessPx: Int) {
+        draw(codePoint: codePoint, in: context, cellOrigin: cellOrigin, cellSize: cellSize, scale: scale,
+             cgColor: color.cgColor, setColor: true, batch: nil, baseThicknessPx: baseThicknessPx)
+    }
+
+    /// Symboard: 색을 CGColor 로 받고, 바로 앞 글자와 같은 색이면 다시 정하지 않는다(setColor 거짓).
+    /// batch 가 있으면 직사각형을 모은다(PATCHES.md 16번).
+    static func draw(codePoint: UInt32,
+                     in context: CGContext,
+                     cellOrigin: CGPoint,
+                     cellSize: CGSize,
+                     scale: CGFloat,
+                     cgColor: CGColor,
+                     setColor: Bool,
+                     batch: BoxRectBatch?,
+                     baseThicknessPx: Int) {
         let cellWidthPx = max(1, Int(round(cellSize.width * scale)))
         let cellHeightPx = max(1, Int(round(cellSize.height * scale)))
         let minStrokePx = max(1, Int(round(scale)))
@@ -93,13 +132,16 @@ struct BoxDrawingRenderer {
                                       cellHeightPx: cellHeightPx,
                                       scale: scale,
                                       cellSize: cellSize,
-                                      minStrokeThicknessPx: minStrokePx)
+                                      minStrokeThicknessPx: minStrokePx,
+                                      batch: batch)
 
         let lightPx = max(1, max(baseThicknessPx, minStrokePx))
         let heavyPx = max(1, lightPx * 2)
 
-        context.setFillColor(color.cgColor)
-        context.setStrokeColor(color.cgColor)
+        if setColor {
+            context.setFillColor(cgColor)
+            context.setStrokeColor(cgColor)
+        }
 
         switch codePoint {
         case 0x2500: linesChar(lines: Lines(up: .none, right: .light, down: .none, left: .light), canvas: canvas, baseThicknessPx: baseThicknessPx)
@@ -583,6 +625,7 @@ private func fillArcQuarter(corner: Corner,
     guard rxOuter > 0.0, ryOuter > 0.0 else {
         return
     }
+    canvas.flushBatch()
     let context = canvas.context
     context.saveGState()
     context.translateBy(x: canvas.origin.x, y: canvas.origin.y + canvas.cellSize.height)

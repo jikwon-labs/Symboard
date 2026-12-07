@@ -465,6 +465,22 @@ public final class UsageFileCache: @unchecked Sendable {
     public struct Entry: Codable, Sendable {
         public var stamp: Stamp
         public var records: [UsageRecord]
+
+        enum CodingKeys: String, CodingKey { case stamp, records }
+
+        public init(stamp: Stamp, records: [UsageRecord]) {
+            self.stamp = stamp
+            self.records = records
+        }
+
+        /// 저장해 둔 결과를 풀 때 파일 하나씩 바로 compact 한다. 다 푼 뒤 한꺼번에 하면 풀면서 생긴 문자열과 새 배열이
+        /// 섞여 놓여, 쓰는 메모리는 줄어도 프로세스 footprint 는 오히려 몇 MB 늘었다(성능 점검 5차).
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            stamp = try c.decode(Stamp.self, forKey: .stamp)
+            let decoded = try c.decode([UsageRecord].self, forKey: .records)
+            records = UsageFileCache.compact(decoded)
+        }
     }
     private var entries: [String: Entry] = [:]
     private let lock = NSLock()
@@ -486,9 +502,30 @@ public final class UsageFileCache: @unchecked Sendable {
         let prev = entries[path]
         if let e = prev, e.stamp == stamp { hits += 1; lock.unlock(); return e.records }
         lock.unlock()
-        let r = update(prev)
+        let r = Self.compact(update(prev))
         lock.lock(); entries[path] = Entry(stamp: stamp, records: r); misses += 1; dirty = true; lock.unlock()
         return r
+    }
+
+    /// 성능 점검 5차: 한 파일의 기록은 세션 id(36자)가 거의 하나고 모델 이름도 몇 개뿐인데, 기록마다 따로 만든
+    /// 문자열을 들고 있었다(7만 건이면 세션 문자열만 약 4.5MB). 같은 값은 한 문자열을 같이 쓰게 하고,
+    /// 덧붙이며 늘어난 배열의 남는 칸도 버린다. 내용은 그대로다.
+    public static func compact(_ records: [UsageRecord]) -> [UsageRecord] {
+        var pool: [String: String] = [:]
+        func shared(_ s: String?) -> String? {
+            guard let s else { return nil }
+            if let p = pool[s] { return p }
+            pool[s] = s
+            return s
+        }
+        var out: [UsageRecord] = []
+        out.reserveCapacity(records.count)
+        for var r in records {
+            r.session = shared(r.session)
+            r.model = shared(r.model)
+            out.append(r)
+        }
+        return out
     }
 
     public func prune(keeping paths: Set<String>) {

@@ -909,6 +909,36 @@ extension TerminalView {
         let lineOriginPxX = round(lineOrigin.x * scale)
         let lineOriginPxY = round(lineOrigin.y * scale)
 
+        #if os(macOS)
+        // Symboard: 색은 바뀔 때만 구해 정하고, 불투명한 색의 직사각형은 모아 한 번에 칠한다(PATCHES.md 16번).
+        // 예전엔 글자마다 CGColor 를 세 번 새로 만들고 칸마다 fill 을 두 번 불렀다(claude 입력창 테두리 한 줄에 수백 번).
+        let batch = BoxRectBatch()
+        var lastColor: TTColor?
+        var lastCGColor: CGColor?
+        for item in items {
+            let cellWidthPx = baseCellWidthPx * item.columnWidth
+            let cellWidth = CGFloat(cellWidthPx) / scale
+            let cellOrigin = CGPoint(x: (lineOriginPxX + CGFloat(item.column * baseCellWidthPx)) / scale,
+                                     y: lineOriginPxY / scale)
+            let changed = lastColor !== item.foregroundColor
+            if changed {
+                batch.flush(context)
+                lastColor = item.foregroundColor
+                lastCGColor = memoCGColor(item.foregroundColor)
+            }
+            let cgColor = lastCGColor!
+            BoxDrawingRenderer.draw(codePoint: item.codePoint,
+                                    in: context,
+                                    cellOrigin: cellOrigin,
+                                    cellSize: CGSize(width: cellWidth, height: cellHeight),
+                                    scale: scale,
+                                    cgColor: cgColor,
+                                    setColor: changed,
+                                    batch: cgColor.alpha >= 1 ? batch : nil,
+                                    baseThicknessPx: baseThicknessPx)
+        }
+        batch.flush(context)
+        #else
         for item in items {
             let cellWidthPx = baseCellWidthPx * item.columnWidth
             let cellWidth = CGFloat(cellWidthPx) / scale
@@ -925,6 +955,7 @@ extension TerminalView {
                                     color: color,
                                     baseThicknessPx: baseThicknessPx)
         }
+        #endif
 
         context.restoreGState()
     }
@@ -1124,7 +1155,12 @@ extension TerminalView {
                     if let backgroundColor = backgroundColor {
                         let columnSpan = max(0, endColumn - startColumn)
                         if columnSpan > 0 {
+                            #if os(macOS)
+                            // Symboard: 한 번 구한 CGColor 를 다시 쓰고, 아래 rect.fill 앞에서 색을 두 번 정하지 않는다(PATCHES.md 16번).
+                            context.setFillColor(memoCGColor(backgroundColor))
+                            #else
                             context.setFillColor(backgroundColor.cgColor)
+                            #endif
 
                             var rect = CGRect(
                                 x: lineOrigin.x + (CGFloat(startColumn) * cellDimension.width),
@@ -1145,7 +1181,6 @@ extension TerminalView {
                             }
 
                             #if os(macOS)
-                            backgroundColor.setFill()
                             rect.fill()
                             #else
                             context.fill(rect)
@@ -1229,13 +1264,27 @@ extension TerminalView {
 
                     // Symboard: 글자색이 있으면 그 색만 칠한다. 기본색을 먼저 칠했다가 덮어쓰지 않는다(PATCHES.md 11번).
                     if let color = runAttributes.object(forKey: RunKey.foreground) as? TTColor {
+                        #if os(macOS)
+                        let cgColor = memoCGColor(color)
+                        #else
                         let cgColor = color.cgColor
+                        #endif
                         if let colorSpace = cgColor.colorSpace {
                             context.setFillColorSpace(colorSpace)
                         }
                         context.setFillColor(cgColor)
                     } else {
+                        #if os(macOS)
+                        if nativeForegroundColor.type == .componentBased {
+                            let cgColor = memoCGColor(nativeForegroundColor)
+                            context.setFillColor(cgColor)
+                            context.setStrokeColor(cgColor)
+                        } else {
+                            nativeForegroundColor.set()
+                        }
+                        #else
                         nativeForegroundColor.set()
+                        #endif
                     }
 
                     CTFontDrawGlyphs(drawFont, runGlyphs, &positions, positions.count, context)

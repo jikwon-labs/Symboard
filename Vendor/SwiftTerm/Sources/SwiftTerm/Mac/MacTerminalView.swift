@@ -135,6 +135,27 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     // 내용·선택이 같으면 다시 쓴다. 색·글꼴이 바뀌어 위 속성 캐시를 비울 때 같이 비운다.
     var lineRenderCache: [ObjectIdentifier: LineRenderEntry] = [:]
     var lineRenderGeneration = 0
+    // Symboard: 그리기에서 글자색·배경색·테두리 색마다 NSColor.cgColor 를 새로 만들지 않게 한 번 구한 값을 다시 쓴다
+    // (PATCHES.md 16번). RGB 로 만든 NSColor(_NSTaggedPointerColor)는 cgColor 를 부를 때마다 CGColor 를 새로 만든다.
+    // 열쇠는 NSColor 객체이고 값에 그 객체를 붙잡아 두어 같은 주소가 다른 색으로 다시 쓰이지 않는다.
+    // 화면 모양(밝게·어둡게)에 따라 값이 바뀌는 시스템 색은 담지 않는다.
+    var cgColorMemo: [ObjectIdentifier: (color: NSColor, cg: CGColor)] = [:]
+    var cgColorMemoLast: (color: NSColor, cg: CGColor)?
+
+    func memoCGColor(_ color: NSColor) -> CGColor {
+        if let last = cgColorMemoLast, last.color === color { return last.cg }
+        let key = ObjectIdentifier(color)
+        if let hit = cgColorMemo[key] {
+            cgColorMemoLast = hit
+            return hit.cg
+        }
+        let cg = color.cgColor
+        guard color.type == .componentBased else { return cg }
+        if cgColorMemo.count >= 1024 { cgColorMemo.removeAll(keepingCapacity: true) }
+        cgColorMemo[key] = (color, cg)
+        cgColorMemoLast = (color, cg)
+        return cg
+    }
     
     
     // Cache for the colors in the 0..255 range

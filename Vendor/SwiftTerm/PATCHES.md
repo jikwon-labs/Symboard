@@ -94,3 +94,14 @@
    그림·kitty 자리 표시가 있는 줄은 넣지 않는다. 색·글꼴이 바뀌어 속성 캐시(`attributes`·`urlAttributes`)를 비울 때,
    `customBlockGlyphs`·선택 색을 바꿀 때, 창에서 떨어지거나 숨겨질 때 비운다. 화면 줄 수의 두 배+8 을 넘으면 이번 그리기에
    쓰지 않은 줄을 버린다. 콘솔 하나에 약 1.5MB 를 더 쓴다(출력이 흐르는 150칸×56줄 화면). iOS 쪽은 그대로다.
+16. 그리기 색을 한 번만 구하고 테두리 직사각형을 묶어 칠하기(Symboard 성능 점검 5차).
+   - RGB 로 만든 `NSColor`(`_NSTaggedPointerColor`)는 `cgColor` 를 부를 때마다 CGColor 를 새로 만든다. `drawTerminalContents` 는
+     배경 묶음마다 `cgColor` 와 `setFill()`(속에서 또 CGColor)을, 글자 묶음마다 `cgColor` 를, 테두리 글자마다 `cgColor` 를 세 번 불렀다.
+     콘솔 5개가 일하는 떠 있는 앱에서 이 색 구하기가 그리기 표본의 약 15% 였다.
+     macOS 에서는 `memoCGColor` 가 NSColor 객체마다 한 번 구한 CGColor 를 들고 다시 쓴다(값에 NSColor 를 붙잡아 두어 주소가 재사용되지 않는다,
+     1024 개를 넘으면 비운다). 화면 모양에 따라 바뀌는 시스템 색(`type != .componentBased`)은 담지 않고 예전처럼 구한다.
+     배경은 `context.setFillColor` 한 번만 하고 `setFill()` 은 뺐다(같은 색을 두 번 정했다). 기본 글자색은 `set()` 대신 같은 CGColor 로 칠·선 색을 정한다.
+   - 테두리 글자(`drawBoxDrawings`)는 칸마다 직사각형 두 개를 따로 `fill` 했다. claude 입력창 테두리 한 줄이면 수백 번이다.
+     색이 바로 앞 글자와 같으면 다시 정하지 않고, 불투명한 색이면 직사각형을 `BoxRectBatch` 에 모아 색이 바뀔 때·줄 끝에서 `fill(_ rects:)` 한 번으로 칠한다.
+     선·호처럼 직사각형이 아닌 것을 그리기 전에는 모은 것을 먼저 칠해 순서를 지킨다. 반투명이면 겹친 곳이 달라지므로 예전처럼 하나씩 칠한다.
+     글자색에 `withAlphaComponent`(같은 알파)를 씌우던 것도 뺐다. iOS 쪽은 그대로다.
