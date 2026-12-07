@@ -176,7 +176,15 @@ extension MainWindowController {
             // 보관한 콘솔은 보관할 때 남긴 화면 끝(보고)을 돌려준다.
             let body = n.terminal?.archived.map { $0.report.components(separatedBy: "\n").suffix(lines).joined(separator: "\n") }
                 ?? model.sessions.session(for: n.id)?.transcript(lastLines: lines) ?? ""
-            reply("\(n.title) · status: \(statusText(n.id))\n---\n\(body)", false)
+            let head = "\(n.title) · status: \(statusText(n.id))\n---\n"
+            // claude·codex 는 대체 화면이라 화면 끝은 보이는 30여 줄뿐이다. 멈춰 있으면 대화 기록의 마지막 답 전체를 준다
+            // (긴 보고가 잘려 CEO 가 다시 보내 달라고 하던 일). 일하는 중이거나 기록이 없으면 화면 끝 그대로.
+            let busy = model.sessions.status(of: n.id).map { $0 == .working || $0 == .starting } ?? true
+            guard n.terminal?.archived == nil, !busy, let t = model.handoff.transcript(of: n.id) else { reply(head + body, false); return }
+            Task.detached(priority: .userInitiated) {
+                let last = HandoffCoordinator.readReply(t).map(BoardTools.lastReplyForRead)
+                await MainActor.run { reply(head + (last ?? body), false) }
+            }
 
         case "close_console":
             guard let n = console(named: str("name"), in: wsID) else { reply("No console named \(str("name"))", true); return }

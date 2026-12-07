@@ -141,4 +141,14 @@ import Testing
         let fourth = ReferenceBoard.frame(index: 3, origin: o)
         #expect(fourth.x == 100 && fourth.y == 50 + t.h + g)
     }
+
+    /// read_console 은 멈춘 콘솔의 마지막 답을 화면 대신 통째로 준다. 너무 길면 앞만 남긴다.
+    @Test func readConsoleGivesWholeLastReply() {
+        let report = (1...120).map { "line \($0)" }.joined(separator: "\n")
+        let out = BoardTools.lastReplyForRead("\n" + report + "\n")
+        #expect(out.hasPrefix("(its last reply, in full)") && out.contains("line 1\n") && out.hasSuffix("line 120"))
+        let long = BoardTools.lastReplyForRead(String(repeating: "a", count: BoardTools.lastReplyLimit + 50))
+        #expect(long.hasPrefix("(its last reply, first") && long.count < BoardTools.lastReplyLimit + 60)
+        for c in Crew.staff { #expect(c.systemPrompt.contains("put the whole report in that final message")) }
+    }
 }

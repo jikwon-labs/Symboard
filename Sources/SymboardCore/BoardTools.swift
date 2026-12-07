@@ -11,6 +11,15 @@ public enum BoardTools {
     public static func enabled(_ prefs: Prefs) -> Bool { prefs.string(prefKey) != "off" }
     public static func setEnabled(_ on: Bool, _ prefs: Prefs) { prefs.set(on ? nil : "off", for: prefKey) }
 
+    /// read_console 이 멈춘 claude·codex 콘솔에서 돌려주는 마지막 답. 화면이 아니라 대화 기록에서 읽어 잘리지 않는다.
+    /// 아주 긴 답은 앞을 줄여 도구 결과가 커지지 않게 한다(보고는 결론이 앞에 오므로 뒤보다 앞을 남긴다).
+    public static let lastReplyLimit = 16_000
+    public static func lastReplyForRead(_ reply: String) -> String {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count > lastReplyLimit else { return "(its last reply, in full)\n\(text)" }
+        return "(its last reply, first \(lastReplyLimit) characters)\n\(text.prefix(lastReplyLimit))"
+    }
+
     /// 앱 소켓 경로. 유닉스 소켓 경로는 103바이트까지라, 상태 폴더 경로가 길면 임시 폴더에 폴더별 이름으로 둔다.
     public static func socketPath(directory: String, temporary: String) -> String {
         let p = (directory as NSString).appendingPathComponent("bridge.sock")
@@ -104,8 +113,8 @@ public enum BoardTools {
         Another console (the lead) opened you for one goal; the first prompt you get is that goal. \
         Do the work yourself in this console. Do not open more consoles or hand off unless your prompt or the user asks for it. \
         When you finish, end with a short report: what you did, how you checked it and the result, and what remains. \
-        When you stop, Symboard tells the lead, and the lead reads the end of your screen with read_console, \
-        so keep the report last. The user may also talk to you here directly. \
+        When you stop, Symboard tells the lead, and the lead reads your last message with read_console, \
+        so put the whole report in that final message. The user may also talk to you here directly. \
         \(boardCommon)
         """
 
@@ -187,7 +196,7 @@ public enum BoardTools {
              "description": "Type text into a console and press Enter (a prompt for claude/codex, a command for a shell).",
              "inputSchema": schema(["name": name, "text": ["type": "string"]], required: ["name", "text"])],
             ["name": "read_console",
-             "description": "Read the last lines of a console's screen and history, plus its status (starting, working, idle, done, needs you).",
+             "description": "Read a console's status (starting, working, idle, done, needs you) and output: for a claude or codex console that has stopped, its whole last reply; otherwise the last lines of its screen and history.",
              "inputSchema": schema(["name": name, "lines": ["type": "integer", "description": "How many lines from the end (default 40, max 400)"]], required: ["name"])],
             ["name": "close_console",
              "description": "Close a console and stop its process.",

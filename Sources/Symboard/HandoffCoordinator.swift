@@ -83,11 +83,12 @@ final class HandoffCoordinator {
         jobs = keep
     }
 
-    /// 보내는 노드의 기록 파일 자리(메인에서 모델을 읽어 정한다). 읽기·풀기는 메인 밖에서 한다.
-    private enum Transcript: Sendable { case claude(String), codex(root: String, id: String) }
+    /// 노드의 기록 파일 자리(메인에서 모델을 읽어 정한다). 읽기·풀기는 메인 밖에서 한다.
+    /// 넘겨주기와 보드 도구 read_console 이 같이 쓴다.
+    enum Transcript: Sendable { case claude(String), codex(root: String, id: String) }
 
-    private func transcript(_ job: Job) -> Transcript? {
-        guard let node = model.node(job.source), let spec = node.terminal, let sid = spec.sessionID else { return nil }
+    func transcript(of nodeID: UUID) -> Transcript? {
+        guard let node = model.node(nodeID), let spec = node.terminal, let sid = spec.sessionID else { return nil }
         let profile = spec.profileID.flatMap { id in model.state.profiles.first { $0.id == id } }
         switch spec.agent {
         case .claude:
@@ -101,7 +102,7 @@ final class HandoffCoordinator {
     }
 
     /// 큰 세션 기록(수백 MB)을 읽고 푸는 일. 메인에서 하면 넘겨주기 때 화면이 1초 넘게 멈췄다.
-    nonisolated private static func readReply(_ t: Transcript?) -> String? {
+    nonisolated static func readReply(_ t: Transcript?) -> String? {
         switch t {
         case .claude(let path):
             return (try? String(contentsOfFile: path, encoding: .utf8)).flatMap(Handoff.claudeLastReply)
@@ -114,7 +115,7 @@ final class HandoffCoordinator {
     }
 
     private func readSummary(_ job: Job, done: @escaping @MainActor (String?) -> Void) {
-        let t = transcript(job)
+        let t = transcript(of: job.source)
         // 기록이 없으면 화면 출력에서 표시 사이를 찾는다.
         let screen = model.sessions.session(for: job.source)?.recentText ?? ""
         Task.detached(priority: .userInitiated) {
