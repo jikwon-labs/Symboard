@@ -78,3 +78,19 @@
    - 커서 깜빡임은 초점이 있는 터미널만 한다(`CaretView.updateCursorStyle`). 보이는 콘솔마다 끝없는 깜빡임이 화면 합성을 일으켰다.
      창이 앞으로 오고 뒤로 가는 알림(`NSWindowDidBecomeMain`·`DidResignMain`)은 자기 창의 것만 본다. 원래는 아무 창이나 앞으로 오면
      모든 터미널의 깜빡임을 다시 켰다.
+14. 동기 출력 동안 쌓인 커서 이동 범위 버리기, 테두리 자리 채움 묶기(Symboard 성능 점검 4차).
+   - 커서가 옮겨지면 옛 줄과 새 줄이 갱신 범위에 들어간다. claude 는 장면마다 커서를 스피너 줄로 옮겼다가 입력창으로 돌려놓아,
+     패치 13 뒤에도 스피너 줄부터 입력창 줄까지(4줄) 다시 그렸다. `beginSynchronizedOutput` 이 시작 때의 갱신 범위를 적어 두고,
+     `markChangedRows` 는 그 범위로 되돌린 뒤 내용이 바뀐 줄만 더한다. 동기 출력 동안 `refresh`·`updateFullScreen`
+     (색·화면 전환·크기·스크롤처럼 내용 비교로 알 수 없는 전체 다시 그리기 요청)이 있었으면 되돌리지 않고 예전처럼 둔다.
+     같은 장면이 다시 오면 다시 그릴 줄이 없다.
+   - `buildAttributedString` 은 테두리(U+2500~257F)·블록(U+2580~259F) 글자마다 자리 채움 공백을 NSAttributedString 하나로
+     만들어 붙였다(속성 사전 변환 포함). 이것이 claude 입력창 테두리 줄 그리기의 절반이었다. 공백을 앞뒤 글과 같은 묶음에 이어 붙인다.
+     속성이 같으므로 만들어지는 글은 같다.
+15. 줄 그림 캐시(Symboard 성능 점검 4차). `drawTerminalContents` 는 줄마다 `buildAttributedString` 과
+   `CTLineCreateWithAttributedString` 을 새로 했고, 화면 전체를 다시 그릴 때 이 둘이 그리기의 약 60% 였다.
+   macOS 에서는 버퍼 줄 객체(ObjectIdentifier)마다 만든 글 조각과 CTLine 을 `lineRenderCache` 에 들고, 줄 내용(`sameContent`,
+   만들 때 떠 둔 사본과 비교)과 선택 범위가 같으면 다시 쓴다. 출력이 흘러 화면이 밀려도 줄 객체는 그대로라 대부분 다시 쓴다.
+   그림·kitty 자리 표시가 있는 줄은 넣지 않는다. 색·글꼴이 바뀌어 속성 캐시(`attributes`·`urlAttributes`)를 비울 때,
+   `customBlockGlyphs`·선택 색을 바꿀 때, 창에서 떨어지거나 숨겨질 때 비운다. 화면 줄 수의 두 배+8 을 넘으면 이번 그리기에
+   쓰지 않은 줄을 버린다. 콘솔 하나에 약 1.5MB 를 더 쓴다(출력이 흐르는 150칸×56줄 화면). iOS 쪽은 그대로다.

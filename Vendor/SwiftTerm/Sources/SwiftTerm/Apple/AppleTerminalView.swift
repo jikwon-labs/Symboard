@@ -45,6 +45,28 @@ struct ViewLineSegment {
     }
 }
 
+#if os(macOS)
+/// Symboard: 한 줄을 그리려고 만든 것(글 조각과 CTLine)을 다음 그리기에 다시 쓰려고 든다(PATCHES.md 15번).
+/// `line` 을 붙잡아 두어 ObjectIdentifier 가 다른 줄 객체에 다시 쓰이지 않게 하고, `content` 는 만들 때의 내용 사본이다.
+final class LineRenderEntry {
+    let line: BufferLine
+    let content: BufferLine
+    let selection: Range<Int>?
+    let info: ViewLineInfo
+    let prepared: [(segment: ViewLineSegment, ctLine: CTLine, runs: [CTRun])]
+    var generation: Int
+
+    init(line: BufferLine, selection: Range<Int>?, info: ViewLineInfo, prepared: [(segment: ViewLineSegment, ctLine: CTLine, runs: [CTRun])], generation: Int) {
+        self.line = line
+        self.content = BufferLine(from: line)
+        self.selection = selection
+        self.info = info
+        self.prepared = prepared
+        self.generation = generation
+    }
+}
+#endif
+
 // Holds the information used to render a line
 struct ViewLineInfo {
     // Contains the generated segments for this line
@@ -615,13 +637,14 @@ extension TerminalView {
             if customBlockGlyphs,
                ch.code >= BoxDrawingRenderer.lowerBoundary,
                ch.code <= BoxDrawingRenderer.upperBoundary {
-                flushPending()
                 let fgColor = (currentAttributes[.foregroundColor] as? TTColor) ?? nativeForegroundColor
                 boxDrawings.append(BoxDrawingRenderItem(column: col,
                                                         columnWidth: width,
                                                         codePoint: UInt32(ch.code),
                                                         foregroundColor: fgColor))
-                builder?.append(text: " ", attributes: currentAttributes)
+                // Symboard: 자리 채움 공백은 같은 속성 묶음에 이어 붙인다. 글자마다 NSAttributedString 을
+                // 따로 만들어 붙이던 것이 테두리 줄 그리기의 절반이었다(PATCHES.md 14번).
+                pendingText.append(" ")
                 previousPlaceholder = nil
                 previousPlaceholderAttribute = nil
             // Renders block elements independently of the font
@@ -629,10 +652,9 @@ extension TerminalView {
             } else if customBlockGlyphs,
                       (ch.code > BlockElementMapping.lowerBoundary && ch.code < BlockElementMapping.upperBoundary),
                       let rects = BlockElementMapping.rects(for: UInt32(ch.code)) {
-                flushPending()
                 let fgColor = (currentAttributes[.foregroundColor] as? TTColor) ?? nativeForegroundColor
                 blockElements.append(BlockElementRenderItem(column: col, columnWidth: width, rects: rects, foregroundColor: fgColor))
-                builder?.append(text: " ", attributes: currentAttributes)
+                pendingText.append(" ")
                 previousPlaceholder = nil
                 previousPlaceholderAttribute = nil
             } else if let placeholder = KittyPlaceholderDecoder.decode(character: character,
@@ -908,9 +930,29 @@ extension TerminalView {
     }
 
     
+    static func prepareSegments (_ lineInfo: ViewLineInfo) -> [(segment: ViewLineSegment, ctLine: CTLine, runs: [CTRun])]
+    {
+        lineInfo.segments.compactMap { segment in
+            guard segment.attributedString.length > 0 else { return nil }
+            let ctLine = CTLineCreateWithAttributedString(segment.attributedString)
+            guard let runs = CTLineGetGlyphRuns(ctLine) as? [CTRun] else { return nil }
+            return (segment, ctLine, runs)
+        }
+    }
+
     // TODO: this should not render any lines outside the dirtyRect
     func drawTerminalContents (dirtyRect: TTRect, context: CGContext, bufferOffset: Int)
     {
+        #if os(macOS)
+        lineRenderGeneration &+= 1
+        defer {
+            // 화면 줄 수의 두 배를 넘으면 이번 그리기에 쓰지 않은 줄을 버린다(스크롤로 밀려난 줄).
+            if lineRenderCache.count > terminal.rows * 2 + 8 {
+                let gen = lineRenderGeneration
+                lineRenderCache = lineRenderCache.filter { $0.value.generation == gen }
+            }
+        }
+        #endif
         let yOffset = baselineOffset
         let displayBuffer = terminal.displayBuffer
 
@@ -1001,7 +1043,29 @@ extension TerminalView {
             } 
             #endif
             let line = displayBuffer.lines [row]
+            #if os(macOS)
+            // Symboard: 내용과 선택이 지난번과 같은 줄은 만들어 둔 글·CTLine 을 다시 쓴다(PATCHES.md 15번).
+            // 출력이 흘러 화면 전체가 한 줄씩 밀릴 때 줄 객체는 그대로라 대부분 다시 쓴다.
+            let selectionColumns = selectedColumnsRange(row: row, cols: displayBuffer.cols)
+            let lineInfo: ViewLineInfo
+            let preparedSegments: [(segment: ViewLineSegment, ctLine: CTLine, runs: [CTRun])]
+            let cacheKey = ObjectIdentifier(line)
+            if let hit = lineRenderCache[cacheKey], hit.selection == selectionColumns, hit.content.sameContent(as: line) {
+                hit.generation = lineRenderGeneration
+                lineInfo = hit.info
+                preparedSegments = hit.prepared
+            } else {
+                lineInfo = buildAttributedString(row: row, line: line, cols: displayBuffer.cols)
+                preparedSegments = Self.prepareSegments(lineInfo)
+                if lineInfo.images == nil && lineInfo.kittyPlaceholders.isEmpty {
+                    lineRenderCache[cacheKey] = LineRenderEntry(line: line, selection: selectionColumns, info: lineInfo, prepared: preparedSegments, generation: lineRenderGeneration)
+                } else {
+                    lineRenderCache[cacheKey] = nil
+                }
+            }
+            #else
             let lineInfo = buildAttributedString(row: row, line: line, cols: displayBuffer.cols)
+            #endif
             let rowBase = lineOrigin.y + cellDimension.height
             var underTextImages: [AppleImage] = []
             var overTextKittyImages: [AppleImage] = []
@@ -1033,14 +1097,10 @@ extension TerminalView {
                 overTextKittyImages.sort(by: sortKitty)
             }
 
+            #if !os(macOS)
             // Pre-create CTLines and runs once per row to avoid duplicate creation
-            let preparedSegments: [(segment: ViewLineSegment, ctLine: CTLine, runs: [CTRun])] =
-                lineInfo.segments.compactMap { segment in
-                    guard segment.attributedString.length > 0 else { return nil }
-                    let ctLine = CTLineCreateWithAttributedString(segment.attributedString)
-                    guard let runs = CTLineGetGlyphRuns(ctLine) as? [CTRun] else { return nil }
-                    return (segment, ctLine, runs)
-                }
+            let preparedSegments = Self.prepareSegments(lineInfo)
+            #endif
 
             // Background fill loop — uses cached CTLines
             context.saveGState()

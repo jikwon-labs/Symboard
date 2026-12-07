@@ -125,8 +125,16 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     
     // Attribute dictionary, maps a console attribute (color, flags) to the corresponding dictionary
     // of attributes for an NSAttributedString
-    var attributes: [Attribute: [NSAttributedString.Key:Any]] = [:]
-    var urlAttributes: [Attribute: [NSAttributedString.Key:Any]] = [:]
+    var attributes: [Attribute: [NSAttributedString.Key:Any]] = [:] {
+        didSet { if attributes.isEmpty { lineRenderCache.removeAll() } }
+    }
+    var urlAttributes: [Attribute: [NSAttributedString.Key:Any]] = [:] {
+        didSet { if urlAttributes.isEmpty { lineRenderCache.removeAll() } }
+    }
+    // Symboard: 줄 그림 캐시(PATCHES.md 15번). 버퍼 줄 객체마다 지난번에 만든 글·CTLine 을 들고 있다가
+    // 내용·선택이 같으면 다시 쓴다. 색·글꼴이 바뀌어 위 속성 캐시를 비울 때 같이 비운다.
+    var lineRenderCache: [ObjectIdentifier: LineRenderEntry] = [:]
+    var lineRenderGeneration = 0
     
     
     // Cache for the colors in the 0..255 range
@@ -345,6 +353,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
     /// When true, block element (U+2580-U+259F) and box drawing (U+2500-U+257F) characters use custom rendering.
     public var customBlockGlyphs: Bool = true {
         didSet {
+            lineRenderCache.removeAll()
             terminal.updateFullScreen()
             queuePendingDisplay()
         }
@@ -379,6 +388,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         }
         set {
             _selectedTextBackgroundColor = newValue
+            lineRenderCache.removeAll()
         }
     }
 
@@ -582,7 +592,14 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
 
     open override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // Symboard: 창에서 떨어지면(보지 않는 작업공간) 줄 그림 캐시를 버린다(PATCHES.md 15번).
+        if window == nil { lineRenderCache.removeAll() }
         redrawIfShownAgain()
+    }
+
+    open override func viewDidHide() {
+        super.viewDidHide()
+        lineRenderCache.removeAll()
     }
 
     open override func viewDidUnhide() {

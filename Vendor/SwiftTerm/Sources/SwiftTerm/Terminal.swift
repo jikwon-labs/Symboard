@@ -330,6 +330,9 @@ open class Terminal {
     private var synchronizedOutputBuffer: Buffer?
     private var synchronizedOutputBufferIsAlternate: Bool = false
     private var synchronizedOutputTimeoutItem: DispatchWorkItem?
+    // Symboard: 동기 출력을 시작할 때의 갱신 범위와, 그동안 화면 전체를 다시 그리라는 요청이 있었는지(PATCHES.md 14번).
+    private var synchronizedOutputPreRange: (start: Int, end: Int) = (Int.max, -1)
+    private var synchronizedOutputFullRefresh = false
 
     var displayBuffer: Buffer {
         synchronizedOutputBuffer ?? buffer
@@ -4796,6 +4799,7 @@ open class Terminal {
     
     public func updateFullScreen ()
     {
+        if synchronizedOutputActive { synchronizedOutputFullRefresh = true }
         refreshStart = 0
         refreshEnd = rows
         
@@ -5270,9 +5274,13 @@ open class Terminal {
             synchronizedOutputActive = true
             synchronizedOutputBuffer = snapshotBuffer(buffer)
             synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
+            synchronizedOutputPreRange = (refreshStart, refreshEnd)
+            synchronizedOutputFullRefresh = false
         } else if synchronizedOutputBuffer == nil {
             synchronizedOutputBuffer = snapshotBuffer(buffer)
             synchronizedOutputBufferIsAlternate = isCurrentBufferAlternate
+            synchronizedOutputPreRange = (refreshStart, refreshEnd)
+            synchronizedOutputFullRefresh = false
         }
         scheduleSynchronizedOutputTimeout()
         if !wasActive {
@@ -5313,6 +5321,13 @@ open class Terminal {
               shown.lines.count >= shown.yDisp + rows, live.lines.count >= live.yDisp + rows else {
             refresh (startRow: 0, endRow: rows - 1)
             return
+        }
+        // Symboard: 동기 출력 동안 쌓인 범위는 대부분 커서 이동(옛 줄·새 줄)이다. claude 는 장면마다 커서를 스피너 줄로
+        // 옮겼다가 입력창으로 돌려놓아 그 사이 줄까지 다시 그렸다. 그동안 전체 다시 그리기 요청(색·화면 전환·크기·스크롤)이
+        // 없었으면 시작 전 범위로 되돌리고 내용이 바뀐 줄만 더한다(PATCHES.md 14번).
+        if !synchronizedOutputFullRefresh {
+            refreshStart = synchronizedOutputPreRange.start
+            refreshEnd = synchronizedOutputPreRange.end
         }
         let top = live.yDisp
         for row in 0..<rows where !shown.lines[top + row].sameContent(as: live.lines[top + row]) {
@@ -5375,6 +5390,7 @@ open class Terminal {
      */
     public func refresh (startRow: Int, endRow: Int)
     {
+        if synchronizedOutputActive { synchronizedOutputFullRefresh = true }
         // TO BE HONEST - This probably should not be called directly,
         // instead the view shoudl after feeding data, determine if there is a need
         // to refresh based on the parameters provided for refresh ranges, and then
