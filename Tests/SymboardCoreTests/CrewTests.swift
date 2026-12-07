@@ -23,10 +23,14 @@ import Testing
     @Test func ceoCallsOnlyWhenNeeded() {
         let p = BoardTools.systemPrompt(for: .ceo)
         #expect(p == Crew.ceo.systemPrompt)
-        #expect(p.contains("only when they are really needed") && p.contains("Never open every role"))
+        #expect(p.contains("Open a role only when") && p.contains("Never open every role"))
+        // CEO 는 일하지 않고 맡기고 보고받는다. 개발은 전부 CTO 로.
+        #expect(p.contains("You do not do the work yourself") && p.contains("do not change code, run tests or builds, or review diffs"))
+        #expect(p.contains("Every development request goes to cto") && p.contains("You cannot open frontend or backend yourself"))
+        #expect(p.contains("still in progress") && p.contains("do not pass on partial results") && p.contains("do not check it yourself"))
         #expect(p.contains("why it is needed") && p.contains("one console per role") && p.contains("after two attempts"))
-        #expect(p.contains(WorkerReport.tag) && p.contains("could not confirm") && p.contains("send_to_console"))
-        for c in Crew.staff { #expect(p.contains("\"\(c.rawValue)\"")) }
+        #expect(p.contains(WorkerReport.tag) && p.contains("nobody confirmed") && p.contains("send_to_console"))
+        for c in Crew.staff where Crew.opener(of: c) == .ceo { #expect(p.contains("\"\(c.rawValue)\"")) }
     }
 
     @Test func staffPromptsCarryTheirSpecialty() {
@@ -35,14 +39,18 @@ import Testing
         let designer = BoardTools.systemPrompt(for: .crew(.designer))
         #expect(designer.contains("at least three") && designer.contains("show_references") && designer.contains("recommend one"))
         let cto = BoardTools.systemPrompt(for: .crew(.cto))
-        #expect(cto.contains("git diff") && cto.contains("APPROVED") && cto.contains("CHANGES REQUESTED") && cto.contains("Do not fix"))
+        #expect(cto.contains("git diff") && cto.contains("APPROVED") && cto.contains("CHANGES REQUESTED") && cto.contains("Do not write the feature code"))
+        // CTO 는 FE·BE 를 열어 맡기고, 직접 돌려 검수한 뒤 통과한 것만 CEO 에 보고한다.
+        #expect(cto.contains("role \"frontend\" or \"backend\"") && cto.contains("rerun the build and tests") && cto.contains("IN PROGRESS"))
+        #expect(cto.contains("The CEO console opened you") && !cto.contains("Do not open more consoles"))
         for c in [Crew.frontend, .backend] {
             let p = BoardTools.systemPrompt(for: .crew(c))
-            #expect(p.contains("files or folders the CEO gave you") && p.contains("API contract"))
+            #expect(p.contains("files or folders the CTO gave you") && p.contains("API contract") && p.contains("The CTO console opened you"))
         }
         for c in Crew.staff {
             let p = c.systemPrompt
-            #expect(p.contains("as its \(c.rawValue)") && p.contains("Do not open more consoles") && p.contains("tells the CEO"))
+            #expect(p.contains("as its \(c.rawValue)") && p.contains("tells the console that opened you"))
+            #expect(p.contains("Do not open more consoles") == (c != .cto))
             #expect(p.contains("add_note") && p.contains("limit") && !p.contains("\\\n"))
         }
         #expect(BoardTools.claudeArgs(configPath: "/x", role: .crew(.cto)).last == Crew.cto.systemPrompt)
@@ -65,11 +73,25 @@ import Testing
         let be = Crew.backend.systemPrompt
         #expect(be.contains("never edit, delete or skip an existing test") && be.contains("smallest change"))
         let cto = Crew.cto.systemPrompt
-        #expect(cto.contains("concrete failure") && cto.contains("unchecked until you confirm") && cto.contains("reproduced by running"))
+        #expect(cto.contains("concrete failure") && cto.contains("unchecked until you confirm") && cto.contains("which findings you reproduced"))
         let ceo = Crew.ceo.systemPrompt
-        #expect(ceo.contains("inspect it before it reaches the user") && ceo.contains("do not pass a flawed result"))
+        #expect(ceo.contains("before anything reaches the user") && ceo.contains("do not pass a flawed result"))
         #expect(ceo.contains("one or two lines") && ceo.contains("really theirs"))
         #expect(ceo.contains("leave the answer to the role") && ceo.contains("send it back with send_to_console") && ceo.contains("what done looks like"))
+    }
+
+    /// 누가 어떤 역할을 여는가: 기획·디자인·CTO 는 CEO, FE·BE 는 CTO. 역할 없는 콘솔은 예전처럼 막지 않는다.
+    @Test func whoOpensWhichRole() {
+        #expect(Crew.opener(of: .frontend) == .cto && Crew.opener(of: .backend) == .cto)
+        #expect(Crew.opener(of: .planner) == .ceo && Crew.opener(of: .designer) == .ceo && Crew.opener(of: .cto) == .ceo)
+        for r in [Crew.planner, .designer, .cto] { #expect(Crew.refusal(open: r, caller: .ceo) == nil) }
+        for r in [Crew.frontend, .backend] {
+            #expect(Crew.refusal(open: r, caller: .cto) == nil)
+            #expect(Crew.refusal(open: r, caller: .ceo)?.contains("through the CTO") == true)
+        }
+        #expect(Crew.refusal(open: .designer, caller: .cto)?.contains("frontend, backend") == true)
+        #expect(Crew.refusal(open: .backend, caller: .frontend) != nil)
+        for r in Crew.staff { #expect(Crew.refusal(open: r, caller: nil) == nil) }
     }
 
     @Test func spawnToolOffersRolesAndReferencesTool() throws {

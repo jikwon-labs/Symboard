@@ -49,6 +49,9 @@ extension MainWindowController {
                 guard let c = Crew(rawValue: str("role").lowercased()), c != .ceo else {
                     reply("role must be one of \(Crew.staff.map(\.rawValue).joined(separator: ", "))", true); return
                 }
+                // 개발(FE·BE)은 CTO 만 연다. 부른 콘솔이 역할 콘솔이면 그 역할이 열 수 있는 것만.
+                let callerCrew = caller.flatMap { model.node($0)?.terminal?.crew }.flatMap(Crew.init(rawValue:))
+                if let why = Crew.refusal(open: c, caller: callerCrew) { reply(why, true); return }
                 if let existing = consoles(in: wsID).first(where: { $0.terminal?.crew == c.rawValue }) {
                     reply("The \(c.rawValue) console already exists: \(existing.title) (status: \(statusText(existing.id))). "
                           + "Give it more work with send_to_console(\"\(existing.title)\", ...) instead of opening another.", true)

@@ -181,7 +181,7 @@ public enum BoardTools {
                 "prompt": ["type": "string", "description": "Optional first message (claude/codex) or command line (shell)"],
                 "group": ["type": "string", "description": "Optional group to put the console in (created if missing)"],
                 "role": ["type": "string", "enum": Crew.staff.map(\.rawValue),
-                         "description": "Optional specialist role (CEO console). The console runs claude with that role's instructions; if that role's console already exists, its name is returned instead"],
+                         "description": "Optional specialist role. The CEO console opens planner, designer and cto; the CTO console opens frontend and backend. The console runs claude with that role's instructions; if that role's console already exists, its name is returned instead"],
              ], required: ["agent"])],
             ["name": "send_to_console",
              "description": "Type text into a console and press Enter (a prompt for claude/codex, a command for a shell).",

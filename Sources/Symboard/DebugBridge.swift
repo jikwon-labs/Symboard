@@ -68,9 +68,11 @@ final class DebugBridge {
             let agent = AgentKind(rawValue: cmd["agent"] as? String ?? "shell") ?? .shell
             var profileID: UUID?
             if let pi = cmd["profile"] as? Int, pi < model.state.profiles.count { profileID = model.state.profiles[pi].id }
-            let spec = TerminalSpec(agent: agent, executable: cmd["executable"] as? String,
+            var spec = TerminalSpec(agent: agent, executable: cmd["executable"] as? String,
                                     extraArgs: cmd["args"] as? [String] ?? [], cwd: cmd["cwd"] as? String ?? NSHomeDirectory(),
                                     profileID: profileID)
+            // "CEO 로 열기" 와 같은 길(역할 안내 확인용). 역할 이름은 Crew 의 rawValue.
+            if let crew = cmd["crew"] as? String, Crew(rawValue: crew) != nil { spec.crew = crew }
             var point: Point?
             if let x = cmd["x"] as? Double, let y = cmd["y"] as? Double { point = Point(x: x, y: y) }
             let n = controller.addTerminal(spec: spec, at: point)
