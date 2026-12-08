@@ -49,6 +49,8 @@ enum MainMenu {
         fit.keyEquivalentModifierMask = [.command, .shift]
         // 키(⌘ Enter)는 창 키 감시가 처리한다. 메뉴에 키를 달면 폼의 ⌘ Enter 저장까지 가로챈다.
         viewMenu.addItem(withTitle: L("Close-up on Console"), action: #selector(MainWindowController.toggleCloseUp(_:)), keyEquivalent: "")
+        // 키(⇧⌘⌫)는 창 키 감시가 키 코드로 처리한다(한글 입력 상태에서도).
+        viewMenu.addItem(withTitle: L("Remove Finished Consoles It Opened"), action: #selector(MainWindowController.removeFinishedUnderFocus(_:)), keyEquivalent: "")
         viewMenu.addItem(.separator())
         let nextConsole = viewMenu.addItem(withTitle: L("Next Console"), action: #selector(MainWindowController.nextConsole(_:)), keyEquivalent: "\t")
         nextConsole.keyEquivalentModifierMask = [.control]

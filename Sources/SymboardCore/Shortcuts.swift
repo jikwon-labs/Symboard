@@ -36,6 +36,7 @@ public enum ShortcutCatalog {
             Entry("⌃ 1 … ⌃ 9", "Go to console N inside the current tree"),
             Entry("Hold ⌘  /  ⌃", "Show console numbers"),
             Entry("⌘ Enter", "Close-up: fill the window with this console (again to go back)"),
+            Entry("⇧⌘ ⌫", "Remove the finished consoles under this console (asks first)"),
             Entry("Scroll over a console", "Scroll its history (or the program's own view)"),
             Entry("Type anything · ↓ Bottom", "Jump back to the latest output"),
             Entry("⇧ Enter", "New line without sending (claude, codex, shell)"),

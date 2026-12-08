@@ -71,6 +71,10 @@ final class TerminalNodeContent: NSObject, NodeContent {
                 guard let self else { return }
                 wc?.archiveFinishedChildren(of: self.nodeID)
             })
+            items.append(ClosureMenuItem(title: L("Remove Finished Consoles It Opened")) { [weak self, weak wc] in
+                guard let self else { return }
+                wc?.removeFinishedDescendants(of: self.nodeID)
+            })
         }
         return items
     }

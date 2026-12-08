@@ -139,6 +139,8 @@ final class NodeView: NSView {
         header.restartButton.action = #selector(restartClicked)
         header.duplicateButton.target = self
         header.duplicateButton.action = #selector(duplicateClicked)
+        header.clearButton.target = self
+        header.clearButton.action = #selector(clearClicked)
         header.isTerminal = node.kind == .terminal
         header.kindIcon.image = NSImage(systemSymbolName: LayersList.symbol(node.kind), accessibilityDescription: nil)?.baked()
         updateBorder()
@@ -303,6 +305,10 @@ final class NodeView: NSView {
         model.sessions.restart(nodeID)
     }
 
+    @objc private func clearClicked() {
+        canvas?.controller?.removeFinishedDescendants(of: nodeID)
+    }
+
     @objc private func duplicateClicked() {
         canvas?.select(nodeID)
         canvas?.controller?.duplicateSelection()
@@ -407,6 +413,8 @@ final class NodeHeaderView: NSView {
     let accountBadge = PillLabel()
     /// lead 콘솔이 연 하위 콘솔 요약(17차): "1 WORKING · 2 DONE · 3 ARCHIVED".
     let childrenPill = PillLabel()
+    /// 이 콘솔 아래에서 끝나고 쉬는 콘솔을 한꺼번에 지우는 단추. 지울 콘솔이 있을 때만 보인다.
+    let clearButton = NSButton()
     let restartButton = NSButton()
     let duplicateButton = NSButton()
     let closeButton = NSButton()
@@ -438,11 +446,12 @@ final class NodeHeaderView: NSView {
         accountBadge.isHidden = true
         numberBadge.isHidden = true
         childrenPill.isHidden = true
+        clearButton.isHidden = true
         permBadge.set(text: "AUTO", color: Theme.accent, filled: true)
         kindIcon.contentTintColor = Theme.textDim
         for (b, sym, tip) in [(closeButton, "xmark", "Close"), (menuButton, "ellipsis", "More"),
                               (restartButton, "arrow.clockwise", "Restart"), (duplicateButton, "plus.square.on.square", "Duplicate"),
-                              (chevron, "chevron.down", "Menu")] {
+                              (chevron, "chevron.down", "Menu"), (clearButton, "xmark.bin", "Remove Finished Consoles")] {
             b.bezelStyle = .inline
             b.isBordered = false
             b.image = NSImage(systemSymbolName: sym, accessibilityDescription: tip)?
@@ -450,7 +459,7 @@ final class NodeHeaderView: NSView {
             b.contentTintColor = Theme.textDim
             b.toolTip = tip
         }
-        [glyph, chevron, accountBadge, statusDot, titleLabel, numberBadge, roleLabel, permBadge, statusPill, childrenPill, restartButton, duplicateButton,
+        [glyph, chevron, accountBadge, statusDot, titleLabel, numberBadge, roleLabel, permBadge, statusPill, childrenPill, clearButton, restartButton, duplicateButton,
          closeButton, menuButton, kindIcon].forEach(addSubview)
         applyKind()
     }
@@ -493,7 +502,7 @@ final class NodeHeaderView: NSView {
             x += 13
         }
         var right = bounds.width - 6
-        for b in [closeButton, duplicateButton, restartButton, menuButton] where !b.isHidden {
+        for b in [closeButton, duplicateButton, restartButton, clearButton, menuButton] where !b.isHidden {
             b.frame = NSRect(x: right - 22, y: mid(20), width: 22, height: 20)
             right -= 23
         }
@@ -546,6 +555,14 @@ final class NodeHeaderView: NSView {
             childrenPill.isHidden = false
             needsLayout = true
         }
+    }
+
+    /// 끝난 하위 콘솔 지우기 단추. count 가 0 이면 숨긴다.
+    func setClearable(_ count: Int) {
+        if count > 0 { clearButton.toolTip = L("Remove %d finished consoles it opened (⇧⌘⌫)", count) }
+        guard clearButton.isHidden != (count == 0) else { return }
+        clearButton.isHidden = count == 0
+        needsLayout = true
     }
 
     /// 콘솔 번호 배지. nil 이면 숨긴다.

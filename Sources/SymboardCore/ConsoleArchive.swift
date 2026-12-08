@@ -107,6 +107,68 @@ public enum ConsoleArchive {
         return out
     }
 
+    /// 한꺼번에 지우기에서 남길 콘솔인가. 보관한 콘솔과 쉬는·끝난·멈춘 콘솔은 지워도 된다.
+    public static func isBusy(archived: Bool, status: NodeStatus?) -> Bool {
+        guard !archived else { return false }
+        return status == .working || status == .starting || status == .waiting
+    }
+
+    /// 이 콘솔 아래(자식·손자…)에서 한꺼번에 지울 콘솔과, 그 콘솔로만 이어지는 프롬프트 카드.
+    /// busy: 일하는 중·시작하는 중·사용자를 기다리는 콘솔. 바쁜 콘솔은 그 아래까지 통째로 두고(아직 시킬 수 있다),
+    /// 아래에 바쁜 콘솔이 있는 콘솔도 둔다(지우면 바쁜 콘솔이 보고할 곳을 잃는다).
+    public static func clearable(under root: UUID, links: [NodeLink], isConsole: (UUID) -> Bool,
+                                 isBusy: (UUID) -> Bool) -> (consoles: [UUID], cards: [UUID]) {
+        var seen: Set<UUID> = [root]
+        var memo: [UUID: Bool] = [:]
+        func subtreeBusy(_ id: UUID, _ path: Set<UUID>) -> Bool {
+            if let m = memo[id] { return m }
+            var path = path
+            path.insert(id)
+            let r = isBusy(id) || children(of: id, links: links, isConsole: isConsole)
+                .contains { !path.contains($0) && subtreeBusy($0, path) }
+            memo[id] = r
+            return r
+        }
+        var cleared: [UUID] = []
+        func takeAll(_ id: UUID) {
+            cleared.append(id)
+            for k in children(of: id, links: links, isConsole: isConsole) where seen.insert(k).inserted { takeAll(k) }
+        }
+        func visit(_ id: UUID) {
+            for k in children(of: id, links: links, isConsole: isConsole) where seen.insert(k).inserted {
+                if isBusy(k) { continue }
+                if subtreeBusy(k, [root]) { visit(k) } else { takeAll(k) }
+            }
+        }
+        visit(root)
+
+        // 카드: 맨 위·지울 콘솔·카드에서 이어지는 콘솔 아닌 노드 가운데, 거기서 닿는 콘솔이 모두 지울 콘솔인 것.
+        let gone = Set(cleared)
+        let chain = links.filter { AgentLimits.chainStyles.contains($0.style ?? "") }
+        var cards: [UUID] = []
+        var cardSet: Set<UUID> = []
+        var frontier = [root] + cleared
+        while let cur = frontier.popLast() {
+            for l in chain where l.from == cur && !isConsole(l.to) && cardSet.insert(l.to).inserted {
+                cards.append(l.to)
+                frontier.append(l.to)
+            }
+        }
+        func reachedConsoles(from card: UUID) -> Set<UUID> {
+            var out: Set<UUID> = []
+            var seenCards: Set<UUID> = [card]
+            var stack = [card]
+            while let cur = stack.popLast() {
+                for l in chain where l.from == cur {
+                    if isConsole(l.to) { out.insert(l.to) } else if seenCards.insert(l.to).inserted { stack.append(l.to) }
+                }
+            }
+            return out
+        }
+        let goneCards = cards.filter { let r = reachedConsoles(from: $0); return !r.isEmpty && r.isSubset(of: gone) }
+        return (cleared, goneCards)
+    }
+
     /// archived: 보관한 콘솔이면 true, status: 살아 있는 콘솔의 상태.
     public static func summarize(_ children: [(archived: Bool, status: NodeStatus?)]) -> ChildSummary {
         var s = ChildSummary()

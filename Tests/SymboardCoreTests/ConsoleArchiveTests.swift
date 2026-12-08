@@ -70,6 +70,52 @@ import Testing
         #expect(ConsoleArchive.children(of: a, links: links) { consoles.contains($0) } == [grand])
     }
 
+    @Test func clearableTakesOnlyQuietBranchesUnderThisLead() {
+        // A(CEO) → Planner(쉼), CTO(쉼) → FE(쉼), BE(일하는 중); A → 카드 → Designer(끝남); B(다른 CEO) → CTO 2(쉼)
+        let a = UUID(), planner = UUID(), cto = UUID(), fe = UUID(), be = UUID(), card = UUID(), designer = UUID()
+        let b = UUID(), cto2 = UUID()
+        let consoles: Set<UUID> = [a, planner, cto, fe, be, designer, b, cto2]
+        let s = NodeLink.spawnedStyle, h = NodeLink.handoffStyle
+        let links = [
+            NodeLink(from: a, to: planner, style: s), NodeLink(from: a, to: cto, style: s),
+            NodeLink(from: cto, to: fe, style: s), NodeLink(from: cto, to: be, style: s),
+            NodeLink(from: a, to: card, style: h), NodeLink(from: card, to: designer, style: h),
+            NodeLink(from: b, to: cto2, style: s),
+        ]
+        var busy: Set<UUID> = [be]
+        var r = ConsoleArchive.clearable(under: a, links: links, isConsole: consoles.contains, isBusy: busy.contains)
+        // CTO 는 아래 BE 가 일하는 중이라 남고, CTO 아래 쉬는 FE 는 지운다. 다른 CEO 의 CTO 2 는 건드리지 않는다.
+        #expect(Set(r.consoles) == [planner, fe, designer])
+        #expect(r.cards == [card])
+
+        // BE 도 끝나면 CTO 아래까지 통째로.
+        busy = []
+        r = ConsoleArchive.clearable(under: a, links: links, isConsole: consoles.contains, isBusy: busy.contains)
+        #expect(Set(r.consoles) == [planner, cto, fe, be, designer])
+
+        // 일하는 CTO 아래는 쉬어도 그대로 둔다(CTO 가 또 시킬 수 있다).
+        busy = [cto]
+        r = ConsoleArchive.clearable(under: a, links: links, isConsole: consoles.contains, isBusy: busy.contains)
+        #expect(Set(r.consoles) == [planner, designer])
+    }
+
+    @Test func clearableKeepsCardsThatStillLeadToAKeptConsole() {
+        let lead = UUID(), card = UUID(), x = UUID(), y = UUID()
+        let consoles: Set<UUID> = [lead, x, y]
+        let h = NodeLink.handoffStyle
+        let links = [NodeLink(from: lead, to: card, style: h), NodeLink(from: card, to: x, style: h), NodeLink(from: card, to: y, style: h)]
+        let r = ConsoleArchive.clearable(under: lead, links: links, isConsole: consoles.contains, isBusy: { $0 == y })
+        #expect(r.consoles == [x] && r.cards.isEmpty)
+    }
+
+    @Test func busyMeansWorkingStartingOrNeedsYou() {
+        #expect(ConsoleArchive.isBusy(archived: false, status: .working))
+        #expect(ConsoleArchive.isBusy(archived: false, status: .starting))
+        #expect(ConsoleArchive.isBusy(archived: false, status: .waiting))
+        for st: NodeStatus? in [.idle, .done, .exited, nil] { #expect(!ConsoleArchive.isBusy(archived: false, status: st)) }
+        #expect(!ConsoleArchive.isBusy(archived: true, status: nil))
+    }
+
     @Test func summaryCountsEachKind() {
         let s = ConsoleArchive.summarize([(false, .working), (false, .starting), (false, .done), (false, .idle),
                                           (false, .waiting), (true, nil), (false, nil)])

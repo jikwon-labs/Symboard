@@ -612,7 +612,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         for c in canvases.values {
             for (id, v) in c.nodeViews where model.node(id)?.kind == .terminal {
                 v.setStatus(model.sessions.status(of: id))
-                v.header.setChildren(childSummary(of: id))
+                let kids = childSummary(of: id)
+                v.header.setChildren(kids)
+                v.header.setClearable(kids.total > 0 ? finishedDescendants(of: id).consoles.count : 0)
             }
         }
         // 접혀 있는 패널의 목록은 다시 만들지 않는다(쉬는 시간 글자가 매초 바뀌어 매번 새로 그려졌다). 열 때 채운다.
@@ -1916,7 +1918,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         focusConsole(ids[number - 1])
     }
 
-    /// Ctrl+Tab / Ctrl+Shift+Tab, Cmd+1~9, Ctrl+1~9, Cmd+Shift+1(Zoom to Fit). 키 코드로 봐서 한글 입력 상태에서도 같다.
+    /// Ctrl+Tab / Ctrl+Shift+Tab, Cmd+1~9, Ctrl+1~9, Cmd+Shift+1(Zoom to Fit), Cmd+Shift+Delete(끝난 하위 콘솔 지우기). 키 코드로 봐서 한글 입력 상태에서도 같다.
     /// 그냥 Tab 은 건드리지 않는다(콘솔 안 프로그램의 자동완성).
     func handleConsoleNavigation(_ event: NSEvent) -> Bool {
         let f = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -1927,6 +1929,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         // Cmd+Enter: 콘솔 가까이 보기(같은 키로 되돌아감). 입력칸(⌘ Enter 저장 폼)에 초점이 있으면 넘긴다.
         if [36, 76].contains(event.keyCode), f == .command, !(window?.firstResponder is NSTextView) {
             toggleCloseUp(nil)
+            return true
+        }
+        // ⇧⌘⌫: 초점이 있는(없으면 고른) 콘솔 아래의 끝난 콘솔 지우기. 입력칸에 초점이 있으면 넘긴다.
+        if event.keyCode == 51, f == [.command, .shift], !(window?.firstResponder is NSTextView) {
+            removeFinishedUnderFocus(nil)
             return true
         }
         if let d = ConsoleOrder.digit(keyCode: event.keyCode) {
@@ -1945,6 +1952,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
             let i = ids.firstIndex(of: id)
             v.header.setNumber(i != nil && i! < 9 ? i! + 1 : nil)
         }
+    }
+
+    /// 메뉴·⇧⌘⌫: 초점이 있는 콘솔(없으면 고른 콘솔) 아래의 끝난 콘솔을 확인 받고 지운다.
+    @objc func removeFinishedUnderFocus(_ sender: Any?) {
+        guard let id = closeUpTarget() else { chrome.flash(L("Select a console first")); return }
+        removeFinishedDescendants(of: id)
     }
 
     // MARK: 콘솔 가까이 보기
