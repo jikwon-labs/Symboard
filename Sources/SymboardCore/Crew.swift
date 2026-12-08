@@ -34,6 +34,45 @@ public enum Crew: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /// 부른 콘솔이 속한 팀: 맨 위 콘솔(대개 CEO)에서 spawned·handoff 선을 따라 내려가 닿는 노드 전부(맨 위 포함).
+    /// 한 작업공간에 CEO 가 여럿이면 역할 콘솔은 팀마다 따로다. 작업공간 전체에서 찾으면 다른 CEO 의 CTO 에 일이 갔다.
+    /// 순환이 있어도 멈춘다.
+    public static func team(of id: UUID, links: [NodeLink]) -> Set<UUID> {
+        let chain = links.filter { AgentLimits.chainStyles.contains($0.style ?? "") }
+        var parent: [UUID: UUID] = [:]
+        var children: [UUID: [UUID]] = [:]
+        for l in chain {
+            if parent[l.to] == nil { parent[l.to] = l.from }
+            children[l.from, default: []].append(l.to)
+        }
+        var root = id
+        var up: Set<UUID> = [id]
+        while let p = parent[root], up.insert(p).inserted { root = p }
+        var team: Set<UUID> = [root]
+        var stack = [root]
+        while let cur = stack.popLast() {
+            for c in children[cur] ?? [] where team.insert(c).inserted { stack.append(c) }
+        }
+        return team
+    }
+
+    /// 역할 콘솔 이름. 다른 팀이 이미 쓰면 "CTO 2", "CTO 3" 처럼 번호를 붙인다(보드 안 콘솔 이름은 겹치지 않는다).
+    public func uniqueName(used: Set<String>) -> String {
+        if !used.contains(consoleName.lowercased()) { return consoleName }
+        var n = 2
+        while used.contains("\(consoleName) \(n)".lowercased()) { n += 1 }
+        return "\(consoleName) \(n)"
+    }
+
+    /// 역할 콘솔끼리 팀을 넘어 보내기·닫기를 막는 이유(도구 답에 쓰는 영어). 막지 않으면 nil.
+    /// 부른 콘솔이나 대상이 역할 콘솔이 아니면 예전처럼 막지 않는다.
+    public static func crossTeamRefusal(callerCrew: Crew?, target: String, targetCrew: Crew?, sameTeam: Bool, ownRoleConsole: String?) -> String? {
+        guard callerCrew != nil, let targetCrew, !sameTeam else { return nil }
+        let own = ownRoleConsole.map { "Your own \(targetCrew.rawValue) console is \($0)." }
+            ?? "Your team has no \(targetCrew.rawValue) console yet; open one with spawn_console(role: \"\(targetCrew.rawValue)\")."
+        return "\(target) belongs to another team on this board, so it was left alone. \(own)"
+    }
+
     /// 콘솔 이름으로 쓰는 영어 이름. 도구에서 이 이름으로 부르므로 언어를 바꿔도 그대로 둔다.
     public var consoleName: String {
         switch self {

@@ -52,7 +52,9 @@ extension MainWindowController {
                 // 개발(FE·BE)은 CTO 만 연다. 부른 콘솔이 역할 콘솔이면 그 역할이 열 수 있는 것만.
                 let callerCrew = caller.flatMap { model.node($0)?.terminal?.crew }.flatMap(Crew.init(rawValue:))
                 if let why = Crew.refusal(open: c, caller: callerCrew) { reply(why, true); return }
-                if let existing = consoles(in: wsID).first(where: { $0.terminal?.crew == c.rawValue }) {
+                // 이미 있는지는 부른 콘솔의 팀 안에서만 본다(같은 보드의 다른 CEO 팀 콘솔에 일을 넘기지 않게).
+                let team = caller.map { Crew.team(of: $0, links: ws.links ?? []) }
+                if let existing = consoles(in: wsID).first(where: { $0.terminal?.crew == c.rawValue && team?.contains($0.id) != false }) {
                     reply("The \(c.rawValue) console already exists: \(existing.title) (status: \(statusText(existing.id))). "
                           + "Give it more work with send_to_console(\"\(existing.title)\", ...) instead of opening another.", true)
                     return
@@ -150,6 +152,7 @@ extension MainWindowController {
         case "send_to_console":
             guard let n = console(named: str("name"), in: wsID) else { reply("No console named \(str("name"))", true); return }
             guard n.id != caller else { reply("That is your own console", true); return }
+            if let why = crossTeam(caller: caller, target: n, ws: ws) { reply(why, true); return }
             let text = args["text"] as? String ?? ""
             // 보관한 콘솔이면 같은 대화로 펼친 뒤, 입력을 받을 수 있게 되면 보낸다(17차).
             if !text.isEmpty, n.terminal?.archived != nil {
@@ -189,12 +192,22 @@ extension MainWindowController {
         case "close_console":
             guard let n = console(named: str("name"), in: wsID) else { reply("No console named \(str("name"))", true); return }
             guard n.id != caller else { reply("You cannot close your own console", true); return }
+            if let why = crossTeam(caller: caller, target: n, ws: ws) { reply(why, true); return }
             if model.selectedWorkspace.id == wsID { removeNodes([n.id]) } else { model.removeNode(n.id) }
             reply("Closed \(n.title).", false)
 
         default:
             reply("Unknown tool \(tool)", true)
         }
+    }
+
+    /// 역할 콘솔이 다른 CEO 팀의 역할 콘솔에 보내거나 닫으려 하면 그 이유. 같은 팀이거나 역할 콘솔이 아니면 nil.
+    private func crossTeam(caller: UUID?, target n: BoardNode, ws: Workspace) -> String? {
+        guard let caller, let callerCrew = model.node(caller)?.terminal?.crew.flatMap(Crew.init(rawValue:)) else { return nil }
+        let targetCrew = n.terminal?.crew.flatMap(Crew.init(rawValue:))
+        let team = Crew.team(of: caller, links: ws.links ?? [])
+        let own = targetCrew.flatMap { t in consoles(in: ws.id).first { $0.terminal?.crew == t.rawValue && team.contains($0.id) }?.title }
+        return Crew.crossTeamRefusal(callerCrew: callerCrew, target: n.title, targetCrew: targetCrew, sameTeam: team.contains(n.id), ownRoleConsole: own)
     }
 
     static let noteColors = ["yellow": "#C9A227", "blue": "#3D7DCA", "green": "#3E9B63", "pink": "#C2577F", "purple": "#7F5BC2", "gray": "#6B6560"]
@@ -207,7 +220,7 @@ extension MainWindowController {
         if model.selectedWorkspace.id != wsID { model.selectWorkspace(wsID) }
         let callerNode = caller.flatMap { model.node($0) }
         let used = Set(consoles(in: wsID).map { $0.title.lowercased() })
-        let name = !wanted.isEmpty && !used.contains(wanted.lowercased()) ? wanted : nextName()
+        let name = !wanted.isEmpty && !used.contains(wanted.lowercased()) ? wanted : crew?.uniqueName(used: used) ?? nextName()
         var teamID: UUID?
         if !g.isEmpty {
             if let t = ws.teams.first(where: { $0.name.lowercased() == g.lowercased() }) { teamID = t.id }

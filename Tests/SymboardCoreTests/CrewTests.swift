@@ -151,4 +151,42 @@ import Testing
         #expect(long.hasPrefix("(its last reply, first") && long.count < BoardTools.lastReplyLimit + 60)
         for c in Crew.staff { #expect(c.systemPrompt.contains("put the whole report in that final message")) }
     }
+    // 한 보드에 CEO 가 둘이면 역할 콘솔은 팀마다 따로다. A 의 CEO 가 B 팀 CTO 를 "이미 있다"고 받아 일을 넘기던 문제.
+    @Test func teamsSplitPerCEO() {
+        let ceoA = UUID(), ceoB = UUID(), ctoB = UUID(), feB = UUID(), card = UUID(), ctoA = UUID()
+        let links = [
+            NodeLink(from: ceoB, to: ctoB, style: NodeLink.spawnedStyle),
+            NodeLink(from: ctoB, to: card, style: NodeLink.handoffStyle),
+            NodeLink(from: card, to: feB, style: NodeLink.handoffStyle),
+            NodeLink(from: ceoA, to: ctoA, style: NodeLink.spawnedStyle),
+            NodeLink(from: ceoB, to: UUID(), style: "web"),
+        ]
+        #expect(Crew.team(of: ceoA, links: links) == [ceoA, ctoA])
+        #expect(Crew.team(of: ctoA, links: links) == [ceoA, ctoA])
+        let teamB: Set<UUID> = [ceoB, ctoB, card, feB]
+        #expect(Crew.team(of: ceoB, links: links) == teamB)
+        #expect(Crew.team(of: feB, links: links) == teamB)
+        // 선이 없는 콘솔은 혼자 팀. 순환이 있어도 멈춘다.
+        let lone = UUID()
+        #expect(Crew.team(of: lone, links: links) == [lone])
+        let x = UUID(), y = UUID()
+        #expect(Crew.team(of: x, links: [NodeLink(from: x, to: y, style: NodeLink.spawnedStyle), NodeLink(from: y, to: x, style: NodeLink.spawnedStyle)]) == [x, y])
+    }
+
+    @Test func secondTeamGetsNumberedName() {
+        #expect(Crew.cto.uniqueName(used: []) == "CTO")
+        #expect(Crew.cto.uniqueName(used: ["cto"]) == "CTO 2")
+        #expect(Crew.cto.uniqueName(used: ["cto", "cto 2"]) == "CTO 3")
+    }
+
+    @Test func crossTeamSendIsRefused() {
+        let why = Crew.crossTeamRefusal(callerCrew: .ceo, target: "CTO", targetCrew: .cto, sameTeam: false, ownRoleConsole: "CTO 2")
+        #expect(why?.contains("another team") == true && why?.contains("CTO 2") == true)
+        let none = Crew.crossTeamRefusal(callerCrew: .ceo, target: "CTO", targetCrew: .cto, sameTeam: false, ownRoleConsole: nil)
+        #expect(none?.contains("spawn_console(role: \"cto\")") == true)
+        // 같은 팀, 역할 없는 콘솔끼리는 예전처럼 둔다.
+        #expect(Crew.crossTeamRefusal(callerCrew: .ceo, target: "CTO", targetCrew: .cto, sameTeam: true, ownRoleConsole: "CTO") == nil)
+        #expect(Crew.crossTeamRefusal(callerCrew: nil, target: "CTO", targetCrew: .cto, sameTeam: false, ownRoleConsole: nil) == nil)
+        #expect(Crew.crossTeamRefusal(callerCrew: .ceo, target: "Ada", targetCrew: nil, sameTeam: false, ownRoleConsole: nil) == nil)
+    }
 }
