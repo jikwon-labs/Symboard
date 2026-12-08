@@ -6,6 +6,8 @@ import SymboardCore
 @MainActor
 final class NodeBox: ObservableObject {
     @Published var node: BoardNode
+    /// 노드를 고치는 중(두 번 누름). 이때만 글 칸이 TextEditor 가 된다(BoardText).
+    @Published var editing = false
     let save: (BoardNode) -> Void
 
     init(node: BoardNode, save: @escaping (BoardNode) -> Void) {
@@ -94,12 +96,7 @@ struct StickyView: View {
                     p.move(to: CGPoint(x: w - fold, y: h)); p.addLine(to: CGPoint(x: w - fold, y: h - fold)); p.addLine(to: CGPoint(x: w, y: h - fold)); p.closeSubpath()
                 }
                 .fill(Color.black.opacity(0.28))
-                TextEditor(text: Binding(get: { box.node.text ?? "" }, set: { v in box.update { $0.text = v } }))
-                    .font(Font(Theme.handwriting(size: 17)))
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.never)
-                    .foregroundStyle(ink)
-                    .lineSpacing(4)
+                BoardText(box: box, font: Font(Theme.handwriting(size: 17)), color: ink, lineSpacing: 4)
                     .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, fold)
                     .frame(width: geo.size.width - 6, height: geo.size.height - 8)
             }
@@ -134,12 +131,8 @@ struct TitleTextView: View {
     var style: NodeStyle { box.node.style ?? NodeStyle() }
 
     var body: some View {
-        TextEditor(text: Binding(get: { box.node.text ?? "" }, set: { v in box.update { $0.text = v } }))
-            .font(Font(TextStyleFonts.font(style)))
-            .multilineTextAlignment(TextStyleFonts.alignment(style))
-            .scrollContentBackground(.hidden)
-            .scrollIndicators(.never)
-            .foregroundStyle(Color(nsColor: Theme.ink(style.textColorHex) ?? Theme.text))
+        BoardText(box: box, font: Font(TextStyleFonts.font(style)),
+                  color: Color(nsColor: Theme.ink(style.textColorHex) ?? Theme.text), alignment: TextStyleFonts.alignment(style))
             .opacity(style.opacity ?? 1)
             .overlay(alignment: .topLeading) {
                 if (box.node.text ?? "").isEmpty {
@@ -148,6 +141,51 @@ struct TitleTextView: View {
                 }
             }
             .background(Color.clear)
+    }
+}
+
+/// 보드 위 스티키·글·도형의 글 칸.
+///
+/// 고치는 동안(box.editing)만 TextEditor 를 띄우고, 평소에는 같은 자리·글꼴의 Text 로 그린다.
+/// TextEditor 는 안에 NSTextView 를 두는데, 캔버스 배율에서 이 글 상자가 자기 크기를 바꾸면 SwiftUI 가 다시 배치하고,
+/// 그러면 글 상자가 또 크기를 바꾸는 일이 프레임마다 돌았다. 노드 23개를 한꺼번에 지울 때 이 반복이 창의 한도를 넘어
+/// 앱이 멈췄다(_postWindowNeedsUpdateConstraints). 보드에 떠 있는 글 상자를 고치는 하나로 줄인다(성능 점검 6차).
+struct BoardText: View {
+    @ObservedObject var box: NodeBox
+    var font: Font
+    var color: Color
+    var alignment: TextAlignment = .leading
+    var lineSpacing: CGFloat = 0
+
+    /// Text 를 TextEditor 와 같은 자리에 놓는다. NSTextView 는 줄 양옆에 5pt(lineFragmentPadding)를 둔다.
+    private var frameAlignment: Alignment {
+        switch alignment {
+        case .center: return .top
+        case .trailing: return .topTrailing
+        default: return .topLeading
+        }
+    }
+
+    var body: some View {
+        if box.editing {
+            TextEditor(text: Binding(get: { box.node.text ?? "" }, set: { v in box.update { $0.text = v } }))
+                .font(font)
+                .multilineTextAlignment(alignment)
+                .lineSpacing(lineSpacing)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
+                .foregroundStyle(color)
+        } else {
+            Text(verbatim: box.node.text ?? "")
+                .font(font)
+                .multilineTextAlignment(alignment)
+                .lineSpacing(lineSpacing)
+                .foregroundStyle(color)
+                .padding(.horizontal, 5)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
+                .clipped()
+        }
     }
 }
 

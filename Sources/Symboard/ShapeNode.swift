@@ -117,12 +117,8 @@ struct ShapeNodeView: View {
                 outline(in: geo.size)
                     .stroke(Color(nsColor: Theme.ink(spec.strokeHex) ?? Theme.text), style: StrokeStyle(lineWidth: CGFloat(spec.strokeWidth), lineCap: .round, lineJoin: .round, dash: dash))
                 if spec.kind != "arrow" {
-                    TextEditor(text: Binding(get: { box.node.text ?? "" }, set: { v in box.update { $0.text = v } }))
-                        .font(Font(TextStyleFonts.font(style)))
-                        .multilineTextAlignment(TextStyleFonts.alignment(style))
-                        .scrollContentBackground(.hidden)
-                        .scrollIndicators(.never)
-                        .foregroundStyle(Color(nsColor: Theme.ink(style.textColorHex) ?? Theme.text))
+                    BoardText(box: box, font: Font(TextStyleFonts.font(style)),
+                              color: Color(nsColor: Theme.ink(style.textColorHex) ?? Theme.text), alignment: TextStyleFonts.alignment(style))
                         .frame(width: geo.size.width * (spec.kind == "rect" ? 0.86 : 0.68), height: textHeight(geo.size))
                 }
             }

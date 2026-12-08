@@ -362,11 +362,29 @@ final class NodeView: NSView {
         guard headerless else { return }
         editing = on
         shield.isHidden = on
+        let box = (content as? HostedContent)?.box
         if on {
             canvas?.select(nodeID)
-            if let tv = Self.firstTextView(in: content.view) { window?.makeFirstResponder(tv) }
-        } else if let w = window, let fr = w.firstResponder as? NSView, fr.isDescendant(of: self) {
-            w.makeFirstResponder(canvas)
+            // 글 칸은 고칠 때만 TextEditor 가 된다(BoardText). 바로 그리게 해서 글 상자에 초점을 준다.
+            box?.editing = true
+            content.view.layoutSubtreeIfNeeded()
+            if let tv = Self.firstTextView(in: content.view) {
+                window?.makeFirstResponder(tv)
+            } else if box != nil {
+                focusTextViewWhenReady(tries: 10)
+            }
+        } else {
+            if let w = window, let fr = w.firstResponder as? NSView, fr.isDescendant(of: self) { w.makeFirstResponder(canvas) }
+            box?.editing = false
+        }
+    }
+
+    /// SwiftUI 가 TextEditor 를 아직 만들지 않았으면 다음 프레임에 다시 찾아 초점을 준다(길어야 tries 프레임).
+    private func focusTextViewWhenReady(tries: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+            guard let self, self.editing else { return }
+            if let tv = Self.firstTextView(in: self.content.view) { self.window?.makeFirstResponder(tv) }
+            else if tries > 1 { self.focusTextViewWhenReady(tries: tries - 1) }
         }
     }
 
