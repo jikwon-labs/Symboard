@@ -34,7 +34,7 @@ struct CalendarNodeView: View {
                 .foregroundStyle(Color.symDim)
                 HStack(spacing: 0) {
                     ForEach(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], id: \.self) { d in
-                        Text(d).font(.system(size: 10)).foregroundStyle(Color.symDim).frame(maxWidth: .infinity)
+                        Text(L(d)).font(.system(size: 10)).foregroundStyle(Color.symDim).frame(maxWidth: .infinity)
                     }
                 }
                 GeometryReader { geo in

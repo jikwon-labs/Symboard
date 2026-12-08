@@ -41,8 +41,11 @@ public struct StateStore: Sendable {
     }
 
     public func load() -> AppState {
-        guard let data = try? Data(contentsOf: stateURL) else { return .initial() }
+        guard FileManager.default.fileExists(atPath: stateURL.path) else { return .initial() }
         do {
+            // 파일은 있는데 읽지 못한 경우(권한·입출력 오류)도 아래처럼 옆으로 치운다. 예전에는 없는 파일처럼 빈 보드로 시작해
+            // 다음 저장이 멀쩡한 원래 파일을 덮어썼다.
+            let data = try Data(contentsOf: stateURL)
             let state = try Self.decode(data)
             return state.workspaces.isEmpty ? .initial() : state
         } catch {

@@ -20,6 +20,8 @@ enum GitRunner {
                 var env = LaunchPlanner.sanitized(ProcessInfo.processInfo.environment)
                 // 비밀번호를 물으며 멈추지 않게 한다.
                 env["GIT_TERMINAL_PROMPT"] = "0"
+                // 넘기는 경로는 늘 status 에서 받은 실제 경로다. 글롭으로 읽으면 x[1].txt 가 x1.txt 까지 골랐다.
+                env["GIT_LITERAL_PATHSPECS"] = "1"
                 p.environment = env
                 let o = Pipe(), e = Pipe()
                 p.standardOutput = o
@@ -75,7 +77,7 @@ final class GitCardModel: ObservableObject {
     var repoName: String { (repo as NSString).lastPathComponent }
 
     func refresh() async {
-        let r = await GitRunner.run(["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-uall"], cwd: repo)
+        let r = await GitRunner.run(["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-uall", "-z"], cwd: repo)
         guard r.code == 0 else { status = nil; log = r.err.trimmingCharacters(in: .whitespacesAndNewlines); return }
         let s = GitStatus.parse(r.out)
         status = s
@@ -109,14 +111,19 @@ final class GitCardModel: ObservableObject {
         var msg = message.trimmingCharacters(in: .whitespacesAndNewlines)
         if msg.isEmpty { msg = GitInfo.defaultMessage(files) }
         let paths = files.map(\.path)
+        // 이름 바꾸기는 옛 경로도 커밋에 넣는다(add 에는 넣지 않는다: 이미 지워진 경로라 add 가 실패한다).
+        let commitPaths = paths + files.compactMap(\.origPath)
         phase = "Committing..."
-        await perform("commit", [["add", "--"] + paths, ["commit", "-m", msg, "--"] + paths])
+        await perform("commit", [["add", "--"] + paths, ["commit", "-m", msg, "--"] + commitPaths])
         guard resultOK else { phase = ""; return }
         message = ""
-        let remotes = await GitRunner.run(["remote"], cwd: repo).out
-        if status?.upstream != nil || remotes.contains(where: { !$0.isWhitespace }) {
+        let remoteList = await GitRunner.run(["remote"], cwd: repo).out.split(whereSeparator: \.isNewline).map(String.init)
+        let detached = status?.branch == "(detached)"
+        if status?.upstream != nil || (!remoteList.isEmpty && !detached) {
             phase = "Pushing..."
-            let pushArgs: [String] = status?.upstream != nil ? ["push"] : ["push", "-u", "origin", status?.branch ?? "HEAD"]
+            // upstream 이 없으면 origin, 없으면 첫 원격으로 올린다(예전에는 origin 이 없어도 origin 으로 올려 실패했다).
+            let remote = remoteList.contains("origin") ? "origin" : (remoteList.first ?? "origin")
+            let pushArgs: [String] = status?.upstream != nil ? ["push"] : ["push", "-u", remote, status?.branch ?? "HEAD"]
             await perform("push", [pushArgs])
             phase = ""
             resultLine = resultOK ? "Committed \(files.count) file\(files.count == 1 ? "" : "s") · pushed" : resultLine

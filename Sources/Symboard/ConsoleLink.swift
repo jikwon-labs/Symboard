@@ -20,6 +20,8 @@ protocol ConsoleLink: AnyObject {
     func terminate()
     /// 프로세스는 두고 이 앱만 떨어진다(앱을 끌 때). 앱 안 프로세스면 아무것도 하지 않는다.
     func detach()
+    /// 이미 끝난 콘솔을 지울 때. agentd 에 남은 기록(최근 출력 1MB)을 버리게 한다.
+    func forget()
 }
 
 // MARK: - 앱 안
@@ -50,6 +52,7 @@ final class LocalLink: ConsoleLink, LocalProcessDelegate {
         rows = spec.rows
         process.startProcess(executable: spec.executable, args: spec.args, environment: spec.env,
                              execName: nil, currentDirectory: spec.cwd)
+        startWatch()
     }
 
     func send(_ bytes: ArraySlice<UInt8>) { process.send(data: bytes) }
@@ -65,14 +68,65 @@ final class LocalLink: ConsoleLink, LocalProcessDelegate {
     func signal(_ sig: Int32) -> Bool {
         let pid = process.shellPid
         guard process.running, pid > 0 else { return false }
-        return killpg(getpgid(pid), sig) == 0 || kill(pid, sig) == 0
+        let ok = killpg(getpgid(pid), sig) == 0 || kill(pid, sig) == 0
+        // 셸 콘솔의 앞 작업(npm test 등)은 다른 프로세스 그룹이라 따로 보낸다.
+        let fg = process.childfd >= 0 ? tcgetpgrp(process.childfd) : -1
+        if fg > 0, fg != getpgid(pid) { killpg(fg, sig) }
+        return ok
     }
 
-    func terminate() { process.terminate() }
+    /// LocalProcess.terminate 는 셸에만 SIGTERM 을 보내고 종료 감시를 끊어 waitpid 를 하지 않는다(좀비).
+    /// agentd 의 stop 처럼 프로세스 그룹 전체에 보내고, 멈춘 콘솔은 SIGCONT 로 깨우고, 남으면 SIGKILL 뒤 거둔다.
+    func terminate() {
+        let pid = process.shellPid
+        process.terminate()
+        stopWatch()
+        guard pid > 0 else { return }
+        killpg(pid, SIGHUP)
+        killpg(pid, SIGTERM)
+        killpg(pid, SIGCONT)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) {
+            if killpg(pid, 0) == 0 { killpg(pid, SIGKILL) }
+            for _ in 0..<20 {
+                var st: Int32 = 0
+                let r = waitpid(pid, &st, WNOHANG)
+                if r != 0 { return }
+                usleep(100_000)
+            }
+        }
+    }
     func detach() {}
+    func forget() {}
+
+    // 출력 끝(EOF)을 종료 알림보다 먼저 받으면 LocalProcess 가 종료 감시를 끊어 processTerminated 가 오지 않는다.
+    // agentd 의 tick 처럼 1초마다 보고, 프로세스가 멈췄는데 알림이 없었으면 직접 거두고 알린다.
+    private var watch: Timer?
+    private var exitNotified = false
+    private func startWatch() {
+        exitNotified = false
+        watch?.invalidate()
+        watch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkExit() }
+        }
+    }
+    private func stopWatch() { watch?.invalidate(); watch = nil }
+    private func checkExit() {
+        guard !process.running, !exitNotified else { return }
+        stopWatch()
+        var status: Int32 = 0
+        let pid = process.shellPid
+        let r = pid > 0 ? waitpid(pid, &status, WNOHANG) : -1
+        exitNotified = true
+        onExit?(r > 0 ? status : nil)
+    }
 
     nonisolated func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
-        MainActor.assumeIsolated { onExit?(exitCode) }
+        MainActor.assumeIsolated {
+            stopWatch()
+            guard !exitNotified else { return }
+            exitNotified = true
+            onExit?(exitCode)
+        }
     }
 
     nonisolated func dataReceived(slice: ArraySlice<UInt8>) {
@@ -140,6 +194,8 @@ final class RemoteLink: ConsoleLink {
     }
 
     func detach() { host.send(AgentdFrame(.detach, id: id)) }
+
+    func forget() { host.send(AgentdFrame(.close, id: id)) }
 
     // agentd 에서 온 것.
     func received(_ f: AgentdFrame) {

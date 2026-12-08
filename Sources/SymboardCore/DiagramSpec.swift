@@ -38,6 +38,11 @@ public struct DiagramSpec: Codable, Equatable, Sendable {
     public static func parse(_ text: String) -> DiagramSpec? {
         guard let a = text.firstIndex(of: "{"), let b = text.lastIndex(of: "}"), a < b,
               var spec = try? JSONDecoder().decode(DiagramSpec.self, from: Data(text[a...b].utf8)) else { return nil }
+        // 에이전트가 같은 id 를 두 번 적어도 앱이 죽지 않게 처음 것만 남긴다. 빈 그룹 id 는 "그룹 없음" 자리와 겹쳐 뺀다.
+        var seen = Set<String>()
+        spec.nodes = spec.nodes.filter { seen.insert($0.id).inserted }
+        var seenGroups = Set<String>()
+        spec.groups = spec.groups?.filter { !$0.id.isEmpty && seenGroups.insert($0.id).inserted }
         let ids = Set(spec.nodes.map(\.id))
         spec.edges = spec.edges.filter { ids.contains($0.from) && ids.contains($0.to) && $0.from != $0.to }
         return spec.nodes.isEmpty ? nil : spec
@@ -84,7 +89,7 @@ public struct DiagramSpec: Codable, Equatable, Sendable {
         for v in ids { rows[rank[v] ?? 0].append(v) }
         // 그룹마다 세로 띠를 따로 준다(그룹 상자끼리 겹치지 않게). 그룹 없는 노드는 마지막 띠.
         let groupOrder = (groups ?? []).map(\.id) + [""]
-        let groupOf = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, ($0.group.flatMap { g in groupOrder.contains(g) ? g : nil }) ?? "") })
+        let groupOf = Dictionary(nodes.map { ($0.id, ($0.group.flatMap { g in groupOrder.contains(g) ? g : nil }) ?? "") }, uniquingKeysWith: { a, _ in a })
         var bandWidth: [String: Int] = [:]
         for row in rows {
             var counts: [String: Int] = [:]
@@ -164,7 +169,7 @@ public struct DiagramSpec: Codable, Equatable, Sendable {
         let w = bands.map(width)
         var best = Array(bands.indices), bestCost = Double.infinity
         var perm = Array(bands.indices)
-        let index = Dictionary(uniqueKeysWithValues: bands.enumerated().map { ($0.element, $0.offset) })
+        let index = Dictionary(bands.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { a, _ in a })
         let pairs = links.compactMap { l -> (Int, Int)? in
             guard let a = index[l.0], let b = index[l.1] else { return nil }
             return (a, b)

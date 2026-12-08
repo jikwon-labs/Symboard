@@ -223,6 +223,8 @@ public enum PermissionMode: String, CaseIterable, Sendable {
         while i < spec.extraArgs.count {
             let x = spec.extraArgs[i]
             if valued.contains(x) { i += 2; continue }
+            // --permission-mode=plan 처럼 = 로 붙인 꼴도 뺀다(남기면 새로 넣는 옵션과 부딪혔다).
+            if valued.contains(where: { $0.hasPrefix("--") && x.hasPrefix($0 + "=") }) { i += 1; continue }
             if Self.autoFlags.contains(x) { i += 1; continue }
             a.append(x); i += 1
         }
@@ -237,9 +239,13 @@ public enum PermissionMode: String, CaseIterable, Sendable {
         return a
     }
 
+    /// `--키 값` 과 `--키=값` 둘 다 읽는다.
     static func value(after keys: [String], in a: [String]) -> String? {
-        guard let i = a.firstIndex(where: { keys.contains($0) }), i + 1 < a.count else { return nil }
-        return a[i + 1]
+        for (i, x) in a.enumerated() {
+            if keys.contains(x) { return i + 1 < a.count ? a[i + 1] : nil }
+            for k in keys where k.hasPrefix("--") && x.hasPrefix(k + "=") { return String(x.dropFirst(k.count + 1)) }
+        }
+        return nil
     }
 }
 
@@ -264,9 +270,17 @@ public enum Board {
               let to = columns.firstIndex(where: { $0.id == column }) else { return }
         let fi = columns[from].items!.firstIndex { $0.id == id }!
         let card = columns[from].items!.remove(at: fi)
-        var at = min(index ?? columns[to].items!.count, columns[to].items!.count)
-        if from == to && index != nil && fi < at { at = max(0, at - 1) }
-        columns[to].items!.insert(card, at: min(at, columns[to].items!.count))
+        // index 는 옮기는 카드를 뺀 목록에서의 자리다(dropTarget 이 그렇게 준다). 예전에는 같은 열이면 한 번 더 빼서 한 칸씩 어긋났다.
+        let at = max(0, min(index ?? columns[to].items!.count, columns[to].items!.count))
+        columns[to].items!.insert(card, at: at)
+    }
+
+    /// 카드의 완료 동그라미를 켜고 끈다. 자리는 그대로 둔다(1차 글자 카드는 이때 items 로 바뀐다).
+    public static func toggleDone(card id: UUID, in columns: inout [KanbanColumn]) {
+        for i in columns.indices where columns[i].items == nil { columns[i].items = columns[i].allCards; columns[i].cards = [] }
+        for c in columns.indices {
+            if let k = columns[c].items!.firstIndex(where: { $0.id == id }) { columns[c].items![k].done.toggle(); return }
+        }
     }
 
     /// 끌어 놓은 자리(x, y)가 어느 열의 몇 번째인지. 열 밖이면 nil.
@@ -370,9 +384,17 @@ public enum WebAddress {
         if Int(s) != nil { s = "localhost:" + s }
         if !s.contains("://") {
             let host = s.split(separator: "/").first.map(String.init) ?? s
-            let local = host.hasPrefix("localhost") || host.hasPrefix("127.") || host.hasPrefix("0.0.0.0")
+            let local = host.hasPrefix("localhost") || host.hasPrefix("127.") || host.hasPrefix("0.0.0.0") || Self.isPrivateIPv4(host)
             s = (local ? "http://" : "https://") + s
         }
         return s
+    }
+
+    /// 사설망 IPv4(10.x, 172.16–31.x, 192.168.x, 169.254.x). 같은 망의 개발 서버는 보통 http 라 https 로 열면 안 뜬다.
+    static func isPrivateIPv4(_ host: String) -> Bool {
+        let h = host.split(separator: ":").first.map(String.init) ?? host
+        let p = h.split(separator: ".").compactMap { Int($0) }
+        guard p.count == 4, p.allSatisfy({ (0...255).contains($0) }) else { return false }
+        return p[0] == 10 || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 192 && p[1] == 168) || (p[0] == 169 && p[1] == 254)
     }
 }

@@ -7,6 +7,23 @@ public enum DroppedPaths {
                                           "(", ")", "[", "]", "{", "}", "*", "?", "#", "~", "^", "="]
 
     public static func escape(_ path: String) -> String {
+        // 줄바꿈이 든 이름(macOS 에서 쓸 수 있다)은 \ 로 막을 수 없다. 그대로 넣으면 Enter 로 들어가 반쯤 친 명령이 돌았다.
+        // 이런 경로는 $'…' 꼴로 넣는다(\n 등으로 바꿔서).
+        if path.contains(where: { $0.isNewline || $0 == "\t" }) {
+            var q = "$'"
+            for c in path {
+                switch c {
+                case "\\": q += "\\\\"
+                case "'": q += "\\'"
+                case "\n": q += "\\n"
+                case "\r": q += "\\r"
+                case "\t": q += "\\t"
+                case "\r\n": q += "\\r\\n"
+                default: q.append(c)
+                }
+            }
+            return q + "'"
+        }
         var out = ""
         for c in path {
             if special.contains(c) { out.append("\\") }

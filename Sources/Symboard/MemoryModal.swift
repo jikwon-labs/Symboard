@@ -8,7 +8,10 @@ final class MemoryHub: ObservableObject {
     unowned let model: AppModel
     weak var c: MainWindowController?
     /// nil 이면 닫힘. "list", "edit", "pick", "scan", "review".
-    @Published var page: String?
+    @Published var page: String? {
+        // 닫으면 돌던 스캔·다시 쓰기를 멈춘다. 예전에는 닫아도 CLI 가 끝까지 돌며 사용량을 썼다.
+        didSet { if page == nil, oldValue != nil { stopJobs() } }
+    }
     @Published var allRepos = false
     @Published var editing: MemoryNote?
     @Published var agent = "claude"
@@ -19,6 +22,14 @@ final class MemoryHub: ObservableObject {
     @Published var rewriting = false
     private var stream = FactStream()
     private var job: AgentJob?
+    /// 다시 쓰기는 스캔과 따로 둔다. 한 칸을 같이 쓰면 다시 쓰기가 스캔을 밀어내 Cancel 이 엉뚱한 작업을 멈췄다.
+    private var rewriteJob: AgentJob?
+
+    private func stopJobs() {
+        job?.cancel(); job = nil
+        rewriteJob?.cancel(); rewriteJob = nil
+        rewriting = false
+    }
 
     struct Proposal: Identifiable, Equatable {
         let id = UUID()
@@ -44,6 +55,13 @@ final class MemoryHub: ObservableObject {
     }
 
     func save(_ n: MemoryNote) {
+        // 빈 제목으로는 저장하지 않는다(Enter 한 번에 이름 없는 메모리가 생겼다). 본문이 있으면 첫 줄을 제목으로 쓴다.
+        var n = n
+        if n.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let first = n.body.split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
+            guard !first.isEmpty else { return }
+            n.title = String(first.prefix(80))
+        }
         model.mutateState { s in
             if let i = s.memories.firstIndex(where: { $0.id == n.id }) { s.memories[i] = n } else { s.memories.append(n) }
         }
@@ -81,14 +99,16 @@ final class MemoryHub: ObservableObject {
         page = "scan"
         let j = AgentJob(.init(agent: agent, prompt: Self.scanPrompt, cwd: repo, tools: "Read,Glob,Grep"))
         job = j
-        j.onActivity = { [weak self] _ in if let self, self.phase < 1 { self.phase = 1 } }
-        j.onText = { [weak self] t in
-            guard let self else { return }
+        // 멈춘 뒤 다시 스캔하면 옛 작업의 늦은 콜백이 새 스캔 화면을 바꾸지 않게 지금 작업인지 본다.
+        j.onActivity = { [weak self, weak j] _ in if let self, self.job === j, self.phase < 1 { self.phase = 1 } }
+        j.onText = { [weak self, weak j] t in
+            guard let self, self.job === j else { return }
             if self.phase < 2 { self.phase = 2 }
             for f in self.stream.feed(t) { self.proposals.append(Proposal(fact: f)) }
         }
-        j.onDone = { [weak self] _, ok in
-            guard let self else { return }
+        j.onDone = { [weak self, weak j] _, ok in
+            guard let self, self.job === j else { return }
+            self.job = nil
             for f in self.stream.finish() { self.proposals.append(Proposal(fact: f)) }
             self.phase = 3
             if self.proposals.isEmpty { self.scanError = ok ? "The agent did not return any facts." : "The scan did not finish. Check that the CLI is signed in." }
@@ -119,13 +139,15 @@ final class MemoryHub: ObservableObject {
 
     /// 편집 중인 본문을 에이전트로 짧고 분명하게 다시 쓴다.
     func rewrite(_ n: MemoryNote, done: @escaping (String) -> Void) {
-        guard let repo else { return }
+        guard let repo, !rewriting else { return }
         rewriting = true
         let prompt = "Rewrite this note for an AI coding agent so it is short, concrete and correct. Reply with the rewritten note only.\n\nTitle: \(n.title)\n\n\(n.body)"
         let j = AgentJob(.init(agent: agent, prompt: prompt, cwd: repo, tools: ""))
-        job = j
-        j.onDone = { [weak self] text, ok in
-            self?.rewriting = false
+        rewriteJob = j
+        j.onDone = { [weak self, weak j] text, ok in
+            guard let self, self.rewriteJob === j else { return }
+            self.rewriteJob = nil
+            self.rewriting = false
             if ok { done(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
         }
         j.start()

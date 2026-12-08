@@ -313,7 +313,7 @@ extension MainWindowController {
             answered = true; deny()
         })
         chrome.confirm = cf
-        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + BoardBridge.replyTimeout) { [weak self] in
             guard !answered else { return }
             answered = true
             if self?.chrome.confirm?.id == cf.id { self?.chrome.confirm = nil }

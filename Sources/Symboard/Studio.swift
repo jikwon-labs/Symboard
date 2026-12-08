@@ -101,6 +101,14 @@ enum CodeStyle {
         return s
     }
 
+    /// 고쳐서 다시 저장해도 되는 글. 못 읽거나, 크거나(2MB), 바이너리이거나, UTF-8 이 아니면 nil.
+    /// load 는 이런 파일에 안내 문구나 깨진 글자(U+FFFD)를 돌려주는데, 그걸 편집기에 넣고 저장하면 원래 파일을 덮어썼다.
+    static func editableText(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count <= 2_000_000,
+              !data.prefix(4096).contains(0) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     static func load(_ url: URL) -> String {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return "(cannot read file)" }
         if data.count > 2_000_000 { return "(file is too large to preview)" }
@@ -224,6 +232,8 @@ final class StudioModel: ObservableObject {
     @Published var status = ""
     var pinToBoard: ((URL) -> Void)?
     private var loadingMarkdown = false
+    /// 지금 마크다운을 그대로 다시 저장할 수 없다(editableText 가 nil). 자동 저장을 하지 않는다.
+    private var mdReadOnly = false
     private var saveWork: DispatchWorkItem?
 
     init(root: URL) { self.root = root }
@@ -240,13 +250,14 @@ final class StudioModel: ObservableObject {
     private func loadMarkdown() {
         saveNowIfPending()
         loadingMarkdown = true
+        mdReadOnly = mdSelection.map { CodeStyle.editableText($0) == nil } ?? false
         mdText = mdSelection.map { CodeStyle.load($0) } ?? ""
         loadingMarkdown = false
         mdSavedNote = ""
     }
 
     private func scheduleMarkdownSave() {
-        guard !loadingMarkdown, let url = mdSelection else { return }
+        guard !loadingMarkdown, !mdReadOnly, let url = mdSelection else { return }
         saveWork?.cancel()
         let text = mdText
         let work = DispatchWorkItem { [weak self] in

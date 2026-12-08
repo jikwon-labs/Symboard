@@ -123,9 +123,11 @@ public enum ArrowRouter {
                 }
                 scored += detours.map { ($0, score($0)) }
             }
-            let best = simplify(scored.min { $0.1.value < $1.1.value }!.0)
+            var best = simplify(scored.min { $0.1.value < $1.1.value }?.0 ?? [s, t])
+            // 두 상자가 화살촉 틈(gap*2)만큼만 떨어져 줄이 맞으면 시작점과 끝점이 같아져 점이 하나만 남는다.
+            if best.count < 2 { best = [s, t] }
             for (u, w) in zip(best, best.dropFirst()) { drawn.append((u, w)) }
-            let longest = zip(best, best.dropFirst()).max { dist($0.0, $0.1) < dist($1.0, $1.1) }!
+            let longest = zip(best, best.dropFirst()).max { dist($0.0, $0.1) < dist($1.0, $1.1) } ?? (s, t)
             out[p.id] = Route(points: best, label: Point(x: (longest.0.x + longest.1.x) / 2, y: (longest.0.y + longest.1.y) / 2))
         }
         return out

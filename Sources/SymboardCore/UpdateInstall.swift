@@ -37,6 +37,12 @@ public enum UpdateInstall {
         return nil
     }
 
+    /// 새 앱 서명 검사에 붙이는 요구 조건. 팀 ID 글자만 비교하면, 아무나 만든 인증서에 같은 OU 를 적어 서명한 앱도 통과했다.
+    /// Apple 이 발급한 인증서 사슬이고 그 잎 인증서의 팀이 지금 앱과 같아야 한다.
+    public static func requirement(team: String) -> String {
+        "anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+    }
+
     /// 풀어 놓은 새 앱이 지금 앱을 대신해도 되는지. 서명 검사 결과와 Info.plist 값을 받아 판단만 한다.
     public static func accept(currentTeam: String?, newTeam: String?, signatureValid: Bool,
                               currentBundleID: String?, newBundleID: String?,
@@ -57,15 +63,16 @@ public enum UpdateInstall {
     while kill -0 "$PID" 2>/dev/null; do
       sleep 0.2
       i=$((i+1))
-      [ "$i" -gt 300 ] && exit 1
+      [ "$i" -gt 300 ] && { rm -rf "$WORK"; exit 1; }
     done
     OLD="$WORK/old.app"
-    if ! mv "$DEST" "$OLD"; then open "$DEST"; exit 1; fi
+    if ! mv "$DEST" "$OLD"; then open "$DEST"; rm -rf "$WORK"; exit 1; fi
     if mv "$NEW" "$DEST"; then
       open "$DEST"
       rm -rf "$WORK"
     else
-      mv "$OLD" "$DEST"
+      # 옛 앱을 되돌려 놓았을 때만 작업 폴더를 지운다(못 되돌렸으면 옛 앱이 그 안에 있다).
+      mv "$OLD" "$DEST" && rm -rf "$WORK"
       open "$DEST"
       exit 1
     fi

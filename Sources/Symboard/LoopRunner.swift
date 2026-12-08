@@ -61,6 +61,9 @@ final class LoopRunner: ObservableObject {
     }
 
     func setEnabled(_ id: UUID, _ on: Bool) {
+        // 끄면 돌고 있는 목표 판정을 버린다. 예전에는 판정이 끝난 뒤 꺼진 루프가 한 번 더 보냈고,
+        // 끝나지 않는 명령이면 "checking goal..." 에 계속 걸려 다시 켜도 돌지 않았다.
+        if !on { cancelCheck(id) }
         mutate(id) { r in
             r.enabled = on
             if on { r.runCount = 0 }
@@ -78,6 +81,7 @@ final class LoopRunner: ObservableObject {
     }
 
     private func reset(_ id: UUID) {
+        cancelCheck(id)
         for k in runtimes.keys where k.rule == id { runtimes[k] = nil }
         ruleStarted[id] = Date()
         lastRound[id] = nil
@@ -102,11 +106,13 @@ final class LoopRunner: ObservableObject {
         case "command", "agent":
             check(r, ws: ws) { [weak self] met in
                 guard let self else { return }
+                // 판정하는 동안 지웠거나 고쳤을 수 있다. 지금 규칙으로 보낸다.
+                guard let now = self.rule(id) else { return }
                 if met {
                     self.mutate(id) { $0.enabled = false }
                     self.notes[id] = "goal met at \(Self.time(Date()))"
                 } else {
-                    self.deliver(r, to: targets, at: Date())
+                    self.deliver(now, to: targets, at: Date())
                 }
                 self.refreshRows()
             }
@@ -153,11 +159,13 @@ final class LoopRunner: ObservableObject {
                 case "command", "agent":
                     check(rule, ws: ws) { [weak self] met in
                         guard let self else { return }
+                        // 판정하는 동안 끄거나 지운 루프는 보내지 않는다. 고친 메시지는 지금 것으로 보낸다.
+                        guard let current = self.rule(rule.id), current.enabled else { return }
                         if met {
                             self.mutate(rule.id) { $0.enabled = false }
                             self.notes[rule.id] = "goal met at \(Self.time(Date()))"
                         } else {
-                            self.deliver(rule, to: fired, at: Date())
+                            self.deliver(current, to: fired, at: Date())
                         }
                         self.refreshRows()
                     }
@@ -201,25 +209,38 @@ final class LoopRunner: ObservableObject {
         checking.insert(rule.id)
         notes[rule.id] = "checking goal..."
         let cwd = ws.projectPath ?? NSHomeDirectory()
+        checkGeneration[rule.id, default: 0] += 1
+        let generation = checkGeneration[rule.id]!
         let finish: (Bool) -> Void = { [weak self] met in
-            self?.checking.remove(rule.id)
+            // 그 사이 취소(끄기·지우기)됐으면 늦은 결과는 버린다.
+            guard let self, self.checkGeneration[rule.id] == generation else { return }
+            self.checking.remove(rule.id)
+            self.jobs[rule.id] = nil
+            self.commands[rule.id] = nil
             done(met)
         }
         if rule.goalMode == "command" {
             let cmd = rule.goalCommand ?? ""
             guard !cmd.isEmpty else { finish(false); return }
-            let shell = ProcessEnvironment.userShell
-            Task.detached {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: shell)
-                p.arguments = ["-lc", cmd]
-                p.currentDirectoryURL = URL(fileURLWithPath: cwd)
-                p.standardOutput = FileHandle.nullDevice
-                p.standardError = FileHandle.nullDevice
-                var code: Int32 = -1
-                if (try? p.run()) != nil { p.waitUntilExit(); code = p.terminationStatus }
-                let passed = code == 0
-                await MainActor.run { finish(passed) }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: ProcessEnvironment.userShell)
+            p.arguments = ["-lc", cmd]
+            p.currentDirectoryURL = URL(fileURLWithPath: cwd)
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            p.standardInput = FileHandle.nullDevice
+            // 끝을 기다리며 스레드를 막지 않는다(watch 모드처럼 끝나지 않는 명령이 판정을 영영 붙잡았다).
+            p.terminationHandler = { proc in
+                let passed = proc.terminationReason == .exit && proc.terminationStatus == 0
+                DispatchQueue.main.async { MainActor.assumeIsolated { finish(passed) } }
+            }
+            do { try p.run() } catch { finish(false); return }
+            commands[rule.id] = p
+            // 정한 시간 안에 끝나지 않으면 끄고 "달성 못 함" 으로 본다.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.commandTimeout) { [weak self, weak p] in
+                guard let self, let p, p.isRunning, self.commands[rule.id] === p else { return }
+                self.notes[rule.id] = "goal command timed out"
+                Self.kill(p)
             }
             return
         }
@@ -242,6 +263,27 @@ final class LoopRunner: ObservableObject {
     }
 
     private var jobs: [UUID: AgentJob] = [:]
+    private var commands: [UUID: Process] = [:]
+    private var checkGeneration: [UUID: Int] = [:]
+    /// 목표 명령을 기다리는 가장 긴 시간.
+    static let commandTimeout: TimeInterval = 600
+
+    /// 돌고 있는 목표 판정을 버린다.
+    private func cancelCheck(_ id: UUID) {
+        guard checking.contains(id) else { return }
+        checkGeneration[id, default: 0] += 1
+        checking.remove(id)
+        jobs.removeValue(forKey: id)?.cancel()
+        if let p = commands.removeValue(forKey: id) { Self.kill(p) }
+        if notes[id] == "checking goal..." { notes[id] = nil }
+    }
+
+    private static func kill(_ p: Process) {
+        guard p.isRunning else { return }
+        let pid = p.processIdentifier
+        p.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if Darwin.kill(pid, 0) == 0 { Darwin.kill(pid, SIGKILL) } }
+    }
 
     func refreshRows() {
         let now = Date()

@@ -134,6 +134,7 @@ final class GroupFrameView: NSView {
         origins[teamID] = frame.origin
         moved = false
         dragStart = (canvas.convert(event.locationInWindow, from: nil), origins)
+        for id in origins.keys { canvas.nodeViews[id]?.userMoving = true }
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -151,6 +152,7 @@ final class GroupFrameView: NSView {
     override func mouseUp(with event: NSEvent) {
         guard let canvas, let (_, origins) = dragStart else { return }
         dragStart = nil
+        for id in origins.keys { canvas.nodeViews[id]?.userMoving = false }
         if moved {
             for id in origins.keys where id != teamID { canvas.nodeViews[id]?.commitFrame() }
             canvas.layoutGroups()

@@ -177,7 +177,7 @@ enum StickyColors {
     static func menu(_ box: NodeBox) -> [NSMenuItem] {
         let item = NSMenuItem(title: L("Color"), action: nil, keyEquivalent: "")
         let sub = NSMenu()
-        for (name, hex) in all { sub.addItem(ClosureMenuItem(title: name) { box.update { $0.colorHex = hex } }) }
+        for (name, hex) in all { sub.addItem(ClosureMenuItem(title: L(name)) { box.update { $0.colorHex = hex } }) }
         item.submenu = sub
         return [item]
     }
@@ -232,7 +232,7 @@ struct ChecklistView: View {
                                 Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(item.done ? Color.symAccent : Color.symDim)
                             }
-                            .buttonStyle(.plainHit).tip(item.done ? "Mark not done" : "Mark done")
+                            .buttonStyle(.plainHit).tip(L(item.done ? "Mark not done" : "Mark done"))
                             Text(item.text).strikethrough(item.done).foregroundStyle(item.done ? Color.symDim : Color.symText)
                             Spacer()
                             Button {
@@ -258,7 +258,8 @@ struct ChecklistView: View {
                         if t.isEmpty { adding = false }
                     }
             } else {
-                Button { adding = true; focused = true } label: {
+                // 입력칸은 adding 이 켜진 다음 그림에 생긴다. 같은 순간에 초점을 주면 받을 칸이 없어 초점이 가지 않았다.
+                Button { adding = true; DispatchQueue.main.async { focused = true } } label: {
                     Label(L("Add an objective"), systemImage: "plus").font(.system(size: 12)).foregroundStyle(Color.symText.opacity(0.85))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10).background(RoundedRectangle(cornerRadius: 9).fill(Color.symRaised))
@@ -277,7 +278,9 @@ struct ChecklistView: View {
 struct KanbanView: View {
     @ObservedObject var box: NodeBox
     /// 카드 모달: (열 id, 고치는 카드 id 또는 nil)
-    @State private var editor: (UUID, UUID?)?
+    /// 열린 카드 창(열, 카드. 새 카드면 카드 nil). 보드가 칸반을 다시 그려도 창과 쓰던 글이 남게 keepsInput 으로 둔다.
+    struct EditorTarget: Equatable { var column: UUID; var card: UUID? }
+    @State private var editor: EditorTarget?
     @State private var dropTarget: UUID?
     /// 끄는 중인 카드와 커서 자리(칸반 좌표). 시스템 끌어 놓기 대신 보통 마우스 끌기로 옮긴다
     /// (시스템 끌어 놓기는 실제 커서만 따라가서 확대된 캔버스·자동 입력에서 놓이지 않았다).
@@ -316,13 +319,22 @@ struct KanbanView: View {
                 }
                 .padding(10)
             }
-            if let (colID, cardID) = editor {
+            if let target = editor {
+                let colID = target.column, cardID = target.card
                 Color.black.opacity(0.35).onTapGesture { editor = nil }
-                CardEditor(card: cardID.flatMap { id in columns.flatMap(\.allCards).first { $0.id == id } }) { card in
+                CardEditor(card: cardID.flatMap { id in columns.flatMap(\.allCards).first { $0.id == id } }, draftKey: "kanban.card.\(box.node.id)") { card in
                     save(card, in: colID)
                     editor = nil
                 } cancel: { editor = nil } delete: {
-                    if let id = cardID { box.update { n in for i in (n.kanban ?? []).indices { n.kanban?[i].items?.removeAll { $0.id == id } } } }
+                    // 옛 꼴(cards 만 있는) 열도 items 로 옮긴 뒤 지운다. 예전에는 items 가 없으면 지우기가 아무 일도 안 했다.
+                    if let id = cardID { box.update { n in
+                        guard var cols = n.kanban else { return }
+                        for i in cols.indices {
+                            if cols[i].items == nil { cols[i].items = cols[i].allCards; cols[i].cards = [] }
+                            cols[i].items?.removeAll { $0.id == id }
+                        }
+                        n.kanban = cols
+                    } }
                     editor = nil
                 }
             }
@@ -343,8 +355,9 @@ struct KanbanView: View {
         .background(Color.symSurface)
         .onReceive(NotificationCenter.default.publisher(for: .openCardEditor)) { note in
             guard note.object as? UUID == box.node.id, let i = note.userInfo?["column"] as? Int, i < columns.count else { return }
-            editor = (columns[i].id, nil)
+            editor = EditorTarget(column: columns[i].id, card: nil)
         }
+        .keepsInput($editor, "kanban.editor.\(box.node.id)")
     }
 
     func column(_ ci: Int, _ col: KanbanColumn) -> some View {
@@ -358,9 +371,9 @@ struct KanbanView: View {
                 Spacer()
                 Menu {
                     Button(L("Rename...")) {
-                        if let t = Prompt.text(title: "Rename column", value: col.displayTitle), !t.isEmpty, t != col.displayTitle { box.update { $0.kanban?[ci].title = t } }
+                        if let t = Prompt.text(title: "Rename column", value: col.displayTitle), !t.isEmpty, t != col.displayTitle { box.update { n in if let i = n.kanban?.firstIndex(where: { $0.id == col.id }) { n.kanban?[i].title = t } } }
                     }
-                    Button(L("Delete column"), role: .destructive) { box.update { $0.kanban?.remove(at: ci) } }
+                    Button(L("Delete column"), role: .destructive) { box.update { n in n.kanban?.removeAll { $0.id == col.id } } }
                 } label: { Image(systemName: "ellipsis") }.tip(L("Column actions"))
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 20).foregroundStyle(Color.symDim)
             }
@@ -378,8 +391,8 @@ struct KanbanView: View {
                         CardView(card: card) {
                             box.update { n in
                                 guard var cols = n.kanban else { return }
-                                Board.move(card: card.id, to: col.id, at: nil, in: &cols)
-                                if let i = cols[ci].items?.firstIndex(where: { $0.id == card.id }) { cols[ci].items?[i].done.toggle() }
+                                // 예전에는 옮기기(at: nil)로 1차 카드를 바꾼 뒤 토글해, 카드가 열 맨 아래로 내려갔다.
+                                Board.toggleDone(card: card.id, in: &cols)
                                 n.kanban = cols
                             }
                         }
@@ -387,7 +400,7 @@ struct KanbanView: View {
                             Color.clear.preference(key: KanbanFrames.Cards.self, value: [card.id: g.frame(in: .named("kanban"))])
                         })
                         .opacity(drag?.id == card.id ? 0.3 : 1)
-                        .onTapGesture { editor = (col.id, card.id) }
+                        .onTapGesture { editor = EditorTarget(column: col.id, card: card.id) }
                         .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("kanban"))
                             .onChanged { v in
                                 drag = (card.id, v.location)
@@ -397,7 +410,7 @@ struct KanbanView: View {
                     }
                 }
             }
-            Button { editor = (col.id, nil) } label: {
+            Button { editor = EditorTarget(column: col.id, card: nil) } label: {
                 Label(L("Add card"), systemImage: "plus").font(.system(size: 12)).foregroundStyle(Color.symDim)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 8).padding(.vertical, 6)
@@ -430,13 +443,8 @@ struct KanbanView: View {
         guard let t = target(id, at: p) else { return }
         box.update { n in
             guard var cols = n.kanban else { return }
-            // 같은 열에서 순서만 바꿀 때 index 는 "자신을 뺀 목록" 기준이므로, 먼저 빼고 넣는다.
-            Board.move(card: id, to: t.column, at: nil, in: &cols)
-            if let at = t.index, let ci = cols.firstIndex(where: { $0.id == t.column }),
-               let from = cols[ci].items?.firstIndex(where: { $0.id == id }) {
-                let card = cols[ci].items!.remove(at: from)
-                cols[ci].items!.insert(card, at: min(at, cols[ci].items!.count))
-            }
+            // index 는 "자신을 뺀 목록" 기준이고 Board.move 도 같은 기준이다.
+            Board.move(card: id, to: t.column, at: t.index, in: &cols)
             n.kanban = cols
         }
     }
@@ -484,9 +492,9 @@ struct CardView: View {
     var dueText: String? {
         guard let d = card.due else { return nil }
         let cal = Calendar.current
-        if cal.isDateInToday(d) { return "Today" }
-        if cal.isDateInTomorrow(d) { return "Tomorrow" }
-        let f = DateFormatter(); f.dateFormat = "MMM d"
+        if cal.isDateInToday(d) { return L("Today") }
+        if cal.isDateInTomorrow(d) { return L("Tomorrow") }
+        let f = DateFormatter(); f.locale = Locale(identifier: L10n.current == .ko ? "ko_KR" : "en_US"); f.setLocalizedDateFormatFromTemplate("MMM d")
         return f.string(from: d)
     }
 
@@ -496,7 +504,7 @@ struct CardView: View {
                 Image(systemName: card.done ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(card.done ? Color(hex: "#6FCF97") : Color.symDim)
             }
-            .buttonStyle(.plainHit).tip(card.done ? "Mark not done" : "Mark done")
+            .buttonStyle(.plainHit).tip(L(card.done ? "Mark not done" : "Mark done"))
             VStack(alignment: .leading, spacing: 6) {
                 Text(card.title).font(.system(size: 12, weight: .medium)).foregroundStyle(card.done ? Color.symDim : Color.symText)
                     .strikethrough(card.done).fixedSize(horizontal: false, vertical: true)
@@ -508,7 +516,7 @@ struct CardView: View {
                                 .background(Capsule().fill(Color.symAccent.opacity(0.12))).foregroundStyle(Color.symAccent)
                         }
                         if card.priority != nil {
-                            HStack(spacing: 3) { Circle().fill(Priority.color(card.priority)).frame(width: 5, height: 5); Text(Priority.label(card.priority)) }
+                            HStack(spacing: 3) { Circle().fill(Priority.color(card.priority)).frame(width: 5, height: 5); Text(L(Priority.label(card.priority))) }
                                 .font(.system(size: 10))
                                 .padding(.horizontal, 5).padding(.vertical, 2)
                                 .background(Capsule().fill(Priority.color(card.priority).opacity(0.12))).foregroundStyle(Priority.color(card.priority))
@@ -538,13 +546,27 @@ struct CardEditor: View {
     var cancel: () -> Void
     var delete: () -> Void
 
-    init(card: KanbanCard?, save: @escaping (KanbanCard) -> Void, cancel: @escaping () -> Void, delete: @escaping () -> Void) {
+    /// 쓰던 제목·메모를 보드 다시 그리기 너머로 남기는 열쇠(카드 창이 다시 만들어져도 이어 쓴다). 저장·닫기 때 지운다.
+    let draftKey: String?
+
+    init(card: KanbanCard?, draftKey: String? = nil, save: @escaping (KanbanCard) -> Void, cancel: @escaping () -> Void, delete: @escaping () -> Void) {
         editing = card
-        _title = State(initialValue: card?.title ?? "")
-        _notes = State(initialValue: card?.notes ?? "")
+        self.draftKey = draftKey.map { "\($0).\(card?.id.uuidString ?? "new")" }
+        let kept = self.draftKey.flatMap { KeptInput.values[$0] as? [String] }
+        _title = State(initialValue: kept?.first ?? card?.title ?? "")
+        _notes = State(initialValue: kept?.last ?? card?.notes ?? "")
         _due = State(initialValue: card?.due)
         _priority = State(initialValue: card?.priority)
-        self.save = save; self.cancel = cancel; self.delete = delete
+        let key = self.draftKey
+        let forget = { if let key { KeptInput.values[key] = nil } }
+        self.save = { forget(); save($0) }
+        self.cancel = { forget(); cancel() }
+        self.delete = { forget(); delete() }
+    }
+
+    private func keepDraft() {
+        guard let draftKey else { return }
+        KeptInput.values[draftKey] = [title, notes]
     }
 
     /// Enter·저장 단추. 제목이 비면 저장하지 않는다.
@@ -570,10 +592,12 @@ struct CardEditor: View {
                     .textFieldStyle(.plain).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.symText)
                     .autoFocus()
                     .onSubmit(submit)
+                    .onChange(of: title) { _, _ in keepDraft() }
             }
             .padding(10).background(RoundedRectangle(cornerRadius: 10).fill(Color.symRaised))
             TextField("", text: $notes, prompt: Text(L("Notes (optional)")).foregroundColor(Color.symDim), axis: .vertical)
                 .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(Color.symText).lineLimit(2...4)
+                .onChange(of: notes) { _, _ in keepDraft() }
                 .padding(10).background(RoundedRectangle(cornerRadius: 10).fill(Color.symRaised))
             // 원본처럼 날짜를 고르기 전에는 빠른 칩, 고른 뒤에는 그 자리가 고칠 수 있는 날짜 칸과 지우기 단추가 된다.
             HStack(spacing: 6) {
@@ -585,8 +609,10 @@ struct CardEditor: View {
                     Button { due = nil } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plainHit).foregroundStyle(Color.symDim).tip(L("Clear due date"))
                 } else {
                     ForEach([("Today", 0), ("Tomorrow", 1), ("Next week", 7)], id: \.1) { item in
-                        let d = Calendar.current.startOfDay(for: Date().addingTimeInterval(Double(item.1) * 86400))
-                        Button(item.0) { due = d }.buttonStyle(ChipStyle(on: false)).axName("Due \(item.0)")
+                        // 날짜로 더한다. 초(86400)로 더하면 서머타임이 바뀌는 날 자정 근처에서 하루 밀렸다.
+                        let today = Calendar.current.startOfDay(for: Date())
+                        let d = Calendar.current.date(byAdding: .day, value: item.1, to: today) ?? today
+                        Button(L(item.0)) { due = d }.buttonStyle(ChipStyle(on: false)).axName("Due \(item.0)")
                     }
                     Spacer()
                 }
@@ -597,7 +623,7 @@ struct CardEditor: View {
                     Button { priority = p } label: {
                         HStack(spacing: 4) {
                             if p != nil { Circle().fill(Priority.color(p)).frame(width: 6, height: 6) }
-                            Text(Priority.label(p))
+                            Text(L(Priority.label(p)))
                         }
                         .frame(maxWidth: .infinity)
                     }

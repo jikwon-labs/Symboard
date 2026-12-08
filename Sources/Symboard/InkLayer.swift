@@ -26,6 +26,11 @@ final class InkOverlayView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let c = canvas, c.tool != .select, frame.contains(point) else { return nil }
+        // 펜으로 이미지 위를 누르면 이미지 메모(이미지에 붙는 획)로 넘긴다. 예전에는 이 층이 다 가로채 보드에 그려졌다.
+        if c.tool == .pen, let top = c.subviews.reversed().compactMap({ $0 as? NodeView }).first(where: { !$0.isHidden && $0.frame.contains(point) }),
+           c.model.node(top.nodeID)?.kind == .image {
+            return nil
+        }
         return self
     }
 

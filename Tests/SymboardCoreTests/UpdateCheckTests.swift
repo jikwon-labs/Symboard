@@ -157,5 +157,13 @@ import Testing
         try fm.createDirectory(at: work2, withIntermediateDirectories: true)
         #expect(try swap(new: work2.appendingPathComponent("missing.app"), dest: dest, work: work2) != 0)
         #expect(try String(contentsOf: dest.appendingPathComponent("mark"), encoding: .utf8) == "new")
+        // 되돌린 뒤에는 작업 폴더를 남기지 않는다.
+        #expect(!fm.fileExists(atPath: work2.path))
+    }
+
+    @Test func updateRequirementPinsAppleAnchorAndTeam() {
+        let r = UpdateInstall.requirement(team: "K6599UJ4KM")
+        #expect(r.contains("anchor apple generic"))
+        #expect(r.contains("subject.OU] = \"K6599UJ4KM\""))
     }
 }

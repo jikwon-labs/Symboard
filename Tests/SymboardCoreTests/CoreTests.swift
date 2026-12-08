@@ -254,7 +254,7 @@ import Testing
         #expect(s.branch == "main")
         #expect(s.upstream == "origin/main")
         #expect(s.ahead == 2 && s.behind == 1)
-        #expect(s.changes == [.init(code: ".M", path: "Sources/a b.swift"), .init(code: "R.", path: "new.txt"), .init(code: "??", path: "notes.md")])
+        #expect(s.changes == [.init(code: ".M", path: "Sources/a b.swift"), .init(code: "R.", path: "new.txt", origPath: "old.txt"), .init(code: "??", path: "notes.md")])
     }
 }
 

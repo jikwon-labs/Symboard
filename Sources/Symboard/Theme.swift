@@ -28,12 +28,14 @@ enum Theme {
     static let didChange = Notification.Name("symboard.themeDidChange")
 
     /// 화면 모드가 바뀔 때마다(처음 한 번 포함) body 를 다시 부른다. 층 색처럼 저절로 바뀌지 않는 곳에서 쓴다.
+    /// 관찰은 owner 가 살아 있는 동안만 둔다. 예전에는 지우지 않아, 설정 창·스튜디오 편집기를 열 때마다 관찰자가 쌓였다.
     @MainActor
-    static func paint(_ body: @escaping @MainActor () -> Void) {
+    static func paint(owner: NSObject, _ body: @escaping @MainActor () -> Void) {
         NSApp.effectiveAppearance.performAsCurrentDrawingAppearance { body() }
-        _ = NotificationCenter.default.addObserver(forName: didChange, object: nil, queue: .main) { _ in
+        let token = NotificationCenter.default.addObserver(forName: didChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { NSApp.effectiveAppearance.performAsCurrentDrawingAppearance { body() } }
         }
+        objc_setAssociatedObject(owner, &PaintToken.key, PaintToken(token), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     /// 기기 화면 모드가 바뀌어도(기기 따라가기일 때) didChange 를 보낸다.
@@ -194,6 +196,7 @@ struct KeepsInput<Value: Equatable>: ViewModifier {
 extension View {
     func keepsInput(_ text: Binding<String>, _ key: String) -> some View { modifier(KeepsInput(value: text, key: key, empty: "")) }
     func keepsInput(_ flag: Binding<Bool>, _ key: String) -> some View { modifier(KeepsInput(value: flag, key: key, empty: false)) }
+    func keepsInput<V: Equatable>(_ value: Binding<V?>, _ key: String) -> some View { modifier(KeepsInput(value: value, key: key, empty: nil)) }
 }
 
 /// 위쪽·아래쪽 막대의 알약 버튼.
@@ -252,4 +255,12 @@ enum WindowFrames {
 /// 모드 전환 때 덮는 옛 화면 사진. 클릭은 아래로 그대로 지나간다.
 private final class FadeCover: NSImageView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// owner 가 사라질 때 Theme.paint 의 관찰자를 지운다. owner 하나에 하나(다시 부르면 앞의 것을 갈아 끼운다).
+final class PaintToken: NSObject {
+    nonisolated(unsafe) static var key: UInt8 = 0
+    private let token: NSObjectProtocol
+    init(_ token: NSObjectProtocol) { self.token = token }
+    deinit { NotificationCenter.default.removeObserver(token) }
 }

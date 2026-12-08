@@ -30,8 +30,10 @@ final class DiagramMaker: ObservableObject {
         placeholders = placeStarter("Flow", at: center, empty: true)
         let j = AgentJob(.init(agent: agent, prompt: prompt, cwd: c.projectPath, tools: "Read,Glob,Grep"))
         job = j
-        j.onDone = { [weak self] text, ok in
-            guard let self else { return }
+        // 취소 뒤 늦게 오는 옛 작업의 알림은 버린다(새 작업의 자리 표시를 지우지 않게).
+        j.onDone = { [weak self, weak j] text, ok in
+            guard let self, self.job === j else { return }
+            self.job = nil
             self.drawing = nil
             self.removePlaceholders()
             guard ok, let spec = DiagramSpec.parse(text) else {
@@ -90,13 +92,13 @@ final class DiagramMaker: ObservableObject {
             guard let r = lay.groups[g.id] else { continue }
             let tint = colorful ? Self.palette[i % Self.palette.count] : "#8F8882"
             later {
-                self.c.addNode(kind: .shape, size: CGSize(width: r.w, height: r.h), title: g.label, at: Point(x: r.x, y: r.y)) {
+                self.c.addNode(kind: .shape, size: CGSize(width: r.w, height: r.h), title: g.label, at: Point(x: r.x, y: r.y), workspace: wsID) {
                     $0.shape = ShapeSpec(kind: "rect", strokeHex: tint, fillHex: colorful ? Self.dim(tint) : nil, strokeWidth: 1, dash: "dashed", roughness: 1, cornerRadius: 14)
                     $0.text = ""
                     $0.role = Self.role
                     madeIDs.append($0.id)
                 }
-                self.c.addNode(kind: .text, size: CGSize(width: max(140, r.w - 20), height: 40), title: g.label, at: Point(x: r.x + 18, y: r.y + 8)) {
+                self.c.addNode(kind: .text, size: CGSize(width: max(140, r.w - 20), height: 40), title: g.label, at: Point(x: r.x + 18, y: r.y + 8), workspace: wsID) {
                     $0.text = g.label.uppercased()
                     $0.style = NodeStyle(fontSize: 18, font: "hand", textColorHex: tint)
                     $0.role = Self.role
@@ -107,14 +109,14 @@ final class DiagramMaker: ObservableObject {
         later {
             // 제목 칸은 실제 글꼴로 잰 크기. 글자 수로 어림하면 한글처럼 넓은 글자가 줄을 넘겨 둘째 줄이 잘렸다.
             let ts = Self.titleSize(spec.title)
-            self.c.addNode(kind: .text, size: ts, title: spec.title, at: Point(x: lay.title.x, y: lay.title.y - 60 - (ts.height - 70))) {
+            self.c.addNode(kind: .text, size: ts, title: spec.title, at: Point(x: lay.title.x, y: lay.title.y - 60 - (ts.height - 70)), workspace: wsID) {
                 $0.text = spec.title
                 $0.style = NodeStyle(fontSize: 40, font: "hand")
                 $0.role = Self.role
                 madeIDs.append($0.id)
             }
         }
-        let groupIndex = Dictionary(uniqueKeysWithValues: (spec.groups ?? []).enumerated().map { ($0.element.id, $0.offset) })
+        let groupIndex = Dictionary((spec.groups ?? []).enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
         // 원본처럼 노드가 제목 아래 한 줄로 먼저 나타났다가 제자리로 미끄러진다.
         let perRow = 6
         for (i, n) in spec.nodes.enumerated() {
@@ -123,7 +125,7 @@ final class DiagramMaker: ObservableObject {
             let start = Rect(x: lay.title.x + Double(i % perRow) * (r.w + 24), y: lay.title.y + 40 + Double(i / perRow) * (r.h + 24), w: r.w, h: r.h)
             later {
                 var newID: UUID?
-                self.c.addNode(kind: .shape, size: CGSize(width: r.w, height: r.h), title: n.label, at: Point(x: r.x, y: r.y)) {
+                self.c.addNode(kind: .shape, size: CGSize(width: r.w, height: r.h), title: n.label, at: Point(x: r.x, y: r.y), workspace: wsID) {
                     newID = $0.id
                     self.c.currentCanvas?.quietAppear.insert($0.id)
                     $0.shape = ShapeSpec(kind: n.shape == "ellipse" ? "ellipse" : "rect", strokeHex: tint, fillHex: colorful ? Self.dim(tint) : nil,

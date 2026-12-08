@@ -194,7 +194,7 @@ struct SelectionPanel: View {
                 }
                 .buttonStyle(.plainHit)
             }
-            Button { ColorPanelBridge.shared.open(current: current ?? colors[0], pick: pick) } label: {
+            Button { ColorPanelBridge.shared.open(current: current ?? colors[0], forSelection: true, pick: pick) } label: {
                 Image(systemName: "eyedropper").font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Color.black.opacity(0.7))
                     .frame(width: 18, height: 18)
@@ -249,7 +249,12 @@ struct AccessibilityPressProxy: NSViewRepresentable {
         override func accessibilityLabel() -> String? { label }
         override func accessibilityPerformPress() -> Bool {
             guard let w = window else { return false }
-            let p = convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil)
+            // 스크롤 목록에서 반쯤 가려진 줄이면 가운데가 보이는 영역 밖이라 다른 것(위·아래 줄, 막대)을 눌렀다.
+            // 먼저 보이게 한 뒤, 보이는 부분의 가운데를 누른다. 전혀 안 보이면 누르지 않는다.
+            scrollToVisible(bounds)
+            let vis = visibleRect
+            guard !vis.isEmpty else { return false }
+            let p = convert(NSPoint(x: vis.midX, y: vis.midY), to: nil)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                               windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
@@ -298,9 +303,12 @@ extension NSColor {
 final class ColorPanelBridge: NSObject {
     static let shared = ColorPanelBridge()
     private var pick: ((String) -> Void)?
+    /// 고른 노드의 색을 바꾸는 중인지(펜 색이 아니라).
+    private var forSelection = false
 
-    func open(current: String, pick: @escaping (String) -> Void) {
+    func open(current: String, forSelection: Bool = false, pick: @escaping (String) -> Void) {
         self.pick = pick
+        self.forSelection = forSelection
         let p = NSColorPanel.shared
         p.showsAlpha = false
         p.color = NSColor(hex: current)
@@ -310,4 +318,11 @@ final class ColorPanelBridge: NSObject {
     }
 
     @objc private func changed(_ sender: NSColorPanel) { pick?(sender.color.hexString) }
+
+    /// 고른 노드가 바뀌면 예전 노드의 색을 계속 바꾸지 않게 뗀다(색 패널은 열린 채로 둔다. 스포이트를 다시 누르면 새 노드에 붙는다).
+    func selectionChanged() {
+        guard forSelection else { return }
+        pick = nil
+        forSelection = false
+    }
 }

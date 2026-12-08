@@ -45,7 +45,9 @@ enum UpdateInstaller {
             try? fm.removeItem(at: zip)
             let newApp = unpacked.appendingPathComponent("Symboard.app")
             guard fm.fileExists(atPath: newApp.path) else { throw Problem.badArchive }
-            let valid = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path]).status == 0
+            var verify = ["--verify", "--deep", "--strict"]
+            if let currentTeam { verify.append("-R=" + UpdateInstall.requirement(team: currentTeam)) }
+            let valid = run("/usr/bin/codesign", verify + [newApp.path]).status == 0
             let info = Bundle(url: newApp)?.infoDictionary
             if let problem = UpdateInstall.accept(
                 currentTeam: currentTeam, newTeam: team(of: newApp), signatureValid: valid,

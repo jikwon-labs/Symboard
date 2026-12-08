@@ -52,13 +52,13 @@ final class InspectorModel: ObservableObject {
     """
 
     func refresh() {
-        guard let w = web?.webView else { error = "The web tile is not on this board."; return }
+        guard let w = web?.webView else { error = L("The web tile is not on this board."); return }
         error = nil
         w.evaluateJavaScript(Self.treeJS) { [weak self] result, err in
             guard let self else { return }
             if let s = result as? String, let data = s.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 self.root = Self.parse(obj)
-            } else { self.error = err?.localizedDescription ?? "No page loaded." }
+            } else { self.error = err?.localizedDescription ?? L("No page loaded.") }
         }
     }
 
@@ -80,8 +80,10 @@ final class InspectorModel: ObservableObject {
         pd:s.paddingTop+' '+s.paddingRight+' '+s.paddingBottom+' '+s.paddingLeft,d:s.display,pos:s.position,f:s.fontSize+' '+s.fontFamily.split(',')[0],col:s.color,bg:s.backgroundColor});})(\(path))
         """
         web?.webView.evaluateJavaScript(js) { [weak self] result, _ in
-            guard let s = result as? String, let d = s.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
-            self?.box = o.mapValues { "\($0)" }
+            // 늦게 온 앞 선택의 답이 지금 고른 요소의 상자 값을 덮지 않게.
+            guard let self, self.selected == path else { return }
+            guard let s = result as? String, let d = s.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { self.box = [:]; return }
+            self.box = o.mapValues { "\($0)" }
         }
     }
 
@@ -107,7 +109,7 @@ struct InspectorView: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 ForEach(["Elements", "Console"], id: \.self) { t in
-                    Button(t) { model.tab = t }.buttonStyle(ChipStyle(on: model.tab == t)).axName(t)
+                    Button(L(t)) { model.tab = t }.buttonStyle(ChipStyle(on: model.tab == t)).axName(t)
                 }
                 Spacer()
                 Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.plainHit).foregroundStyle(Color.symDim).tip(L("Refresh inspector"))

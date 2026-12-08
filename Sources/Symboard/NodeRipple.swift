@@ -41,11 +41,17 @@ final class NodeRippleView: NSView {
     /// 노드 자리·크기에 맞춰 링을 다시 깐다.
     private func follow() {
         guard let node else { return }
-        isHidden = node.isHidden
+        syncHidden(node.isHidden)
         let f = node.frame.insetBy(dx: -Self.spread, dy: -Self.spread)
         guard f != frame else { return }
+        // 옮기기만 했으면 자리만 바꾼다. 끄는 동안 프레임마다 링을 처음부터 다시 깔아 파동이 계속 처음으로 돌아갔다.
+        let resized = f.size != frame.size
         frame = f
-        start()
+        if resized { start() }
+    }
+
+    func syncHidden(_ hidden: Bool) {
+        if isHidden != hidden { isHidden = hidden }
     }
 
     func start() {

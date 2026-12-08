@@ -62,19 +62,27 @@ final class DocStudioState: ObservableObject {
         startedAt = Date()
         let j = AgentJob(.init(agent: agent, prompt: prompt, cwd: repo, tools: "Read,Glob,Grep"))
         job = j
-        j.onActivity = { [weak self] a in self?.activity = "Reading · \(a)" }
-        j.onText = { [weak self] t in
-            self?.live += t
-            self?.activity = "Writing"
+        // 시작할 때의 저장 자리. 몇 분 걸리는 동안 작업공간을 바꾸면 예전에는 다른 레포의 문서함에 저장됐다.
+        let folder = self.folder
+        let target = url(for: docID)
+        // Stop 뒤 늦게 오는 옛 작업의 알림은 버린다(새 작업의 상태를 지우지 않게).
+        j.onActivity = { [weak self, weak j] a in
+            guard let self, self.job === j else { return }
+            self.activity = "Reading · \(a)"
         }
-        j.onDone = { [weak self] text, ok in
-            guard let self else { return }
+        j.onText = { [weak self, weak j] t in
+            guard let self, self.job === j else { return }
+            self.live += t
+            self.activity = "Writing"
+        }
+        j.onDone = { [weak self, weak j] text, ok in
+            guard let self, self.job === j else { return }
             let started = self.startedAt
             self.generating = nil
             self.job = nil
             guard ok, !text.isEmpty else { self.error = "The CLI did not return a document."; return }
-            try? FileManager.default.createDirectory(at: self.folder, withIntermediateDirectories: true)
-            try? text.write(to: self.url(for: docID), atomically: true, encoding: .utf8)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? text.write(to: target, atomically: true, encoding: .utf8)
             Prefs.shared.set(Date().timeIntervalSince(started), for: "docTiming.\(self.depth)")
             self.request = ""
             self.reload()
@@ -266,7 +274,17 @@ struct PaperView: NSViewRepresentable {
     var markdown: String
     var streaming: Bool
 
-    final class Coordinator {
+    /// 문서 안 링크를 누르면 종이 자리에 사이트가 뜨고(그 뒤 내용 갱신이 깨짐) javascript: 링크도 돌았다.
+    /// 처음 껍데기만 이 웹뷰에 불러오고, 사람이 누른 http(s) 링크는 기본 브라우저로 연다. 나머지는 막는다.
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            let url = action.request.url
+            if url?.absoluteString == "about:blank" || url?.scheme == "about" { decisionHandler(.allow); return }
+            if action.navigationType == .linkActivated, let url, ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+            }
+            decisionHandler(.cancel)
+        }
         var loaded = false
         var last = ""
         /// 다음에 그릴 스크립트. 예약이 이미 걸려 있으면 이것만 바꾼다.
@@ -298,6 +316,7 @@ struct PaperView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let w = WKWebView()
+        w.navigationDelegate = context.coordinator
         w.setValue(false, forKey: "drawsBackground")
         w.underPageBackgroundColor = Theme.terminalBackground
         w.loadHTMLString(Self.shell, baseURL: nil)

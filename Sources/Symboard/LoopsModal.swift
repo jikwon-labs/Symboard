@@ -131,7 +131,14 @@ struct LoopsModal: View {
     @ObservedObject var draft: LoopDraft
     let c: MainWindowController
 
-    var consoles: [BoardNode] { model.selectedWorkspace.nodes.filter { $0.kind == .terminal } }
+    /// 고치는 루프가 든 작업공간(새 루프면 지금 작업공간). 목록에는 모든 작업공간의 루프가 나와서, 다른 작업공간의 루프를 고치면
+    /// 지금 보드의 콘솔이 대상 후보로 나오고 저장하면 대상이 엉뚱한 콘솔로 바뀌었다.
+    var formWorkspace: Workspace {
+        if let id = draft.editing, let ws = model.state.workspaces.first(where: { $0.loops.contains { $0.id == id } }) { return ws }
+        return model.selectedWorkspace
+    }
+
+    var consoles: [BoardNode] { formWorkspace.nodes.filter { $0.kind == .terminal } }
 
     var body: some View {
         ZStack {
@@ -323,8 +330,8 @@ struct LoopsModal: View {
                         radio(!draft.targetAll, "Pick consoles", "Choose exactly which consoles receive it") { draft.targetAll = false }
                         if !draft.targetAll {
                             FlowRows(items: consoles.map(\.id), perRow: 6) { id in
-                                let n = consoles.first { $0.id == id }!
-                                Button(n.displayTitle) { if draft.picked.contains(id) { draft.picked.remove(id) } else { draft.picked.insert(id) } }
+                                let n = consoles.first { $0.id == id }
+                                Button(n?.displayTitle ?? "") { if draft.picked.contains(id) { draft.picked.remove(id) } else { draft.picked.insert(id) } }
                                     .buttonStyle(ChipStyle(on: draft.picked.contains(id)))
                             }
                             .padding(.leading, 28)

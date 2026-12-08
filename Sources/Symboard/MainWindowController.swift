@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 import SymboardCore
+import WebKit
 
 /// 메인 창: 꽉 찬 보드 위에 떠 있는 막대들(위쪽 바, 좌우 세로 막대, 아래 명령 바, 배율, 브랜치 칩).
 /// 본 창. Ctrl+Tab 은 키 감시(local monitor)·메뉴까지 오지 않고 창의 키 보기 순환에 먼저 쓰여서, 창이 받기 전에 가로챈다.
@@ -175,7 +176,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         panelContainer.layer?.cornerRadius = 16
         panelContainer.layer?.masksToBounds = true
         panelContainer.layer?.borderWidth = 1
-        Theme.paint { [weak panelContainer] in
+        Theme.paint(owner: panelContainer) { [weak panelContainer] in
             panelContainer?.layer?.borderColor = Theme.border.cgColor
             panelContainer?.layer?.backgroundColor = Theme.surface.cgColor
         }
@@ -423,7 +424,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                 if event.keyCode == 53, self.promptEditor.open { self.promptEditor.close(); return nil }
                 if event.keyCode == 53, self.chrome.shortcutsOpen { self.chrome.shortcutsOpen = false; return nil }
                 // ? (입력칸·콘솔 밖에서) 는 단축키 표. 한글 입력 상태에서도 Shift+/ 는 ? 로 온다.
-                if event.characters == "?", !(self.window?.firstResponder is NSTextView), !(self.window?.firstResponder is SymTerminalView) {
+                if event.characters == "?", !(self.window?.firstResponder is NSTextView), !(self.window?.firstResponder is SymTerminalView),
+                   !self.firstResponderIsWeb {
                     self.chrome.shortcutsOpen.toggle()
                     return nil
                 }
@@ -570,6 +572,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         let c = CanvasView(workspaceID: id, model: model)
         c.controller = self
         c.onSelect = { [weak self] nid in
+            ColorPanelBridge.shared.selectionChanged()
             self?.sidePanel.selectedNodeID = nid
             if self?.chrome.selectedNodeID != nid { self?.chrome.selectedNodeID = nid }
         }
@@ -584,18 +587,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     private(set) lazy var webLinks = WebLinkOpener(controller: self)
 
     func showWorkspace(_ id: UUID) {
+        // 가운데 단추로 끄는 중에 작업공간을 바꾸면 옛 캔버스가 끄기 상태와 손 모양 커서를 쥔 채 남았다.
+        currentCanvas?.endPan()
         captureViewports()
         shownWorkspaceID = id
         let c = canvas(for: id)
         c.tool = chrome.tool
         scrollView.documentView = c
         let vp = model.workspace(id)?.viewport ?? Viewport()
-        // 레이아웃이 끝난 뒤에 중앙을 맞춘다.
+        // 레이아웃이 끝난 뒤에 중앙을 맞춘다. 콘솔로 가려고 바꾼 것이면(focus) 저장된 자리 대신 그 콘솔로 간다.
+        // 예전에는 focus 가 먼저 맞춘 자리를 이 늦은 맞춤이 덮어써, 다른 작업공간의 콘솔로 가면 예전 화면으로 돌아갔다.
         DispatchQueue.main.async { [weak self] in
-            self?.scrollView.center(on: vp.center, zoom: vp.zoom)
+            guard let self else { return }
+            if let f = self.pendingFocus, f.workspace == id {
+                self.pendingFocus = nil
+                self.scrollView.center(on: f.center, zoom: f.zoom)
+            } else {
+                self.scrollView.center(on: vp.center, zoom: vp.zoom)
+            }
         }
+        // 고른 노드 표시도 새 작업공간 것으로 맞춘다(예전 작업공간의 숨은 노드를 선택 패널이 계속 고치지 않게).
+        if chrome.selectedNodeID != c.selectedNodeID { chrome.selectedNodeID = c.selectedNodeID }
+        sidePanel.selectedNodeID = c.selectedNodeID
         sidePanel.reload()
     }
+
+    /// 다른 작업공간의 콘솔로 갈 때, 작업공간을 보인 뒤 맞출 자리.
+    private var pendingFocus: (workspace: UUID, center: Point, zoom: CGFloat)?
 
     /// 지금 보이는 위치·배율을 모델에 적는다.
     func captureViewports() {
@@ -641,14 +659,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     }
 
     private var gitBusy = false
+    private var gitAgain = false
     func refreshGit() {
-        guard !gitBusy else { return }
+        // 도는 중에 온 요청은 버리지 않고 끝난 뒤 한 번 더 돈다. 버리면 다른 프로젝트를 열었을 때 몇 초 동안 옛 브랜치가 보였다.
+        guard !gitBusy else { gitAgain = true; return }
         gitBusy = true
+        gitAgain = false
         let path = projectPath
         Task { @MainActor in
             // --no-optional-locks: 읽기만 하는 status 가 .git/index 를 다시 쓰며 index.lock 을 잡지 않게(사용자 git 명령과 부딪히지 않게).
-            let out = await GitRunner.run(["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-uall"], cwd: path)
+            let out = await GitRunner.run(["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-uall", "-z"], cwd: path)
             gitBusy = false
+            if gitAgain || path != projectPath { refreshGit(); return }
             if out.code == 0 {
                 let s = GitStatus.parse(out.out)
                 chrome.branch = s.branch
@@ -663,11 +685,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     func focus(nodeID: UUID) {
         guard let wsID = model.workspaceID(containing: nodeID), let node = model.node(nodeID) else { return }
+        // 창을 닫아 둔 상태(앱은 계속 돈다)에서 알림·세션 목록으로 왔으면 창부터 다시 연다.
+        if window?.isVisible == false { showWindow(nil) }
         if chrome.showingHome { setHome(false) }
-        if wsID != shownWorkspaceID { model.selectWorkspace(wsID) }
-        let c = canvas(for: wsID)
         let center = Point(x: node.frame.x + node.frame.w / 2, y: node.frame.y + node.frame.h / 2)
-        scrollView.center(on: center, zoom: max(scrollView.magnification, 0.8))
+        let zoom = max(scrollView.magnification, 0.8)
+        if wsID != shownWorkspaceID {
+            pendingFocus = (wsID, center, zoom)
+            model.selectWorkspace(wsID)
+        }
+        let c = canvas(for: wsID)
+        scrollView.center(on: center, zoom: zoom)
         c.select(nodeID)
         if let s = model.sessions.session(for: nodeID) { window?.makeFirstResponder(s.view) }
     }
@@ -1191,10 +1219,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         guard let id = currentCanvas?.selectedNodeID, let n = model.node(id) else {
             chrome.flash(L("Select something to duplicate")); return
         }
-        var copy = BoardNode(kind: n.kind, frame: Rect(x: n.frame.x + 40, y: n.frame.y + 40, w: n.frame.w, h: n.frame.h), title: n.title,
-                             terminal: n.terminal, text: n.text, colorHex: n.colorHex, checklist: n.checklist, kanban: n.kanban,
-                             strokes: n.strokes, teamID: n.teamID, role: n.role)
-        copy.style = n.style
+        // 통째로 복사하고 id·자리만 바꾼다. 예전에는 몇 칸만 옮겨 담아 도형 모양·달력 일정·웹 탭이 빠졌다.
+        var copy = n
+        copy.id = UUID()
+        copy.frame.x += 40
+        copy.frame.y += 40
         if var spec = copy.terminal {
             spec.sessionID = nil
             spec.hasLaunched = false
@@ -1264,7 +1293,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         }
         let parsed = CommandTargets.parse(text, candidates: cands)
         let ids = parsed.implicit ? targets.map(\.id) : parsed.nodeIDs
-        guard !parsed.body.isEmpty, !ids.isEmpty else { return 0 }
+        // 예전에는 여기서 아무 표시 없이 버렸다(알 수 없는 @이름, 연결된 콘솔 없음). 입력칸은 그대로 두고 이유를 알린다.
+        if targets.isEmpty { chrome.flash(L("No consoles are wired to this orchestrator")); return 0 }
+        if ids.isEmpty { chrome.flash(L("No wired console matches that @name")); return 0 }
+        guard !parsed.body.isEmpty else { return 0 }
         for id in ids { model.sessions.session(for: id)?.sendText(parsed.body, submit: true) }
         chrome.flash(Ln(ids.count, "Sent to %d agent", "Sent to %d agents"))
         return ids.count
@@ -1365,8 +1397,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         currentCanvas?.layoutGroups()
     }
 
+    /// 키보드 초점이 웹 타일 페이지 안(입력칸 등)에 있는지. 그때는 ?·Cmd+Enter 같은 보드 단축키를 페이지에 넘긴다.
+    var firstResponderIsWeb: Bool {
+        var v = window?.firstResponder as? NSView
+        while let cur = v {
+            if cur is WKWebView { return true }
+            v = cur.superview
+        }
+        return false
+    }
+
     /// Cmd+W. 고른 노드가 있으면 그 노드만 닫고(닫기 단추와 같음), 없으면 창을 닫는다.
     @objc func closeSelectionOrWindow(_ sender: Any?) {
+        // 설정·첫 실행 창(NSPanel)은 메인 창이 되지 않아 Cmd+W 가 여기로 온다. 그 창을 닫는다(보드 노드를 지우지 않는다).
+        if let key = NSApp.keyWindow, key !== window {
+            key.performClose(sender)
+            return
+        }
         if let id = currentCanvas?.selectedNodeID, let v = currentCanvas?.nodeViews[id] {
             v.requestClose()
             if model.node(id) == nil { currentCanvas?.select(nil) }
@@ -1547,7 +1594,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     @discardableResult
     func addTerminal(spec: TerminalSpec, at point: Point?, size: CGSize = Placement.consoleSize,
                      title: String? = nil, teamID: UUID? = nil, role: String? = nil, applyActiveProfile: Bool = true,
-                     near: UUID? = nil) -> BoardNode {
+                     near: UUID? = nil, workspace: UUID? = nil) -> BoardNode {
         var spec = spec
         // 새 콘솔은 그 CLI 에 고른 계정 프로필을 따른다.
         if applyActiveProfile, spec.profileID == nil, spec.agent == .claude || spec.agent == .codex {
@@ -1558,9 +1605,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         else { frame = besideFrame(w: size.width, h: size.height, near: near) }
         let name = title ?? nextName()
         let node = BoardNode(kind: .terminal, frame: frame, title: name, terminal: spec, teamID: teamID, role: role)
-        model.addNode(node)
-        currentCanvas?.select(node.id)
-        if point == nil { glideReveal([frame], zoomIn: true) }
+        model.addNode(node, to: workspace)
+        let shown = workspace == nil || workspace == shownWorkspaceID
+        if shown { currentCanvas?.select(node.id) }
+        if point == nil, shown { glideReveal([frame], zoomIn: true) }
         return node
     }
 
@@ -1619,7 +1667,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         }
     }
 
-    func addNode(kind: NodeKind, size: CGSize, title: String, at point: Point? = nil, configure: (inout BoardNode) -> Void = { _ in }) {
+    /// workspace: 시차를 두고 여러 개를 놓는 쪽(다이어그램)이 시작할 때의 작업공간. 그 사이 작업공간을 바꿔도 같은 곳에 놓는다.
+    func addNode(kind: NodeKind, size: CGSize, title: String, at point: Point? = nil, workspace: UUID? = nil, configure: (inout BoardNode) -> Void = { _ in }) {
         var frame = model.suggestedFrame(size: size, near: scrollView.visibleCenter)
         if let point { frame.x = point.x; frame.y = point.y }
         else {
@@ -1629,8 +1678,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         }
         var node = BoardNode(kind: kind, frame: frame, title: title)
         configure(&node)
-        model.addNode(node)
-        currentCanvas?.select(node.id)
+        model.addNode(node, to: workspace)
+        if workspace == nil || workspace == shownWorkspaceID { currentCanvas?.select(node.id) }
         // 자리를 정해 주지 않은 노드(문서·메모리·파일 카드)는 놓인 자리가 보이게 한다.
         // 자리를 정한 쪽(놓기·다이어그램·인스펙터)은 부른 곳에서 알아서 보이게 한다.
         if point == nil { reveal([node.frame]) }
@@ -1751,12 +1800,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         model.mutateWorkspace(wsID) { $0.teams.append(team) }
         let frames = Composer.frames(count: specs.count, center: stagger ? freeSpotCenter(count: specs.count) : teamSlotCenter(count: specs.count),
                                      size: (w: 520, h: 330))
+        // 시차를 두고 띄우는 동안 작업공간을 바꿔도 그룹이 있는 작업공간에 놓는다.
+        let teamWorkspace = model.selectedWorkspace.id
         for (i, f) in frames.enumerated() {
             let role = i < roles.count ? roles[i] : nil
             let add = { [weak self] in
                 guard let self else { return }
                 self.addTerminal(spec: specs[i], at: Point(x: f.x, y: f.y), size: CGSize(width: f.w, height: f.h),
-                                 teamID: team.id, role: role)
+                                 teamID: team.id, role: role, workspace: teamWorkspace)
                 if i == frames.count - 1, !stagger { self.glideReveal(frames) }
             }
             if stagger && i > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.18 * Double(i), execute: add) } else { add() }
@@ -1836,12 +1887,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     }
 
     func addImage(url: URL, at point: Point?) {
-        let size = NSImage(contentsOf: url)?.size ?? CGSize(width: 400, height: 300)
-        let scale = min(1, 520 / max(size.width, 1))
-        let s = CGSize(width: size.width * scale, height: size.height * scale)
+        let s = AppModel.imageFrameSize(NSImage(contentsOf: url)?.size ?? CGSize(width: 400, height: 300))
         var frame = model.suggestedFrame(size: s, near: scrollView.visibleCenter)
         if let point { frame.x = point.x; frame.y = point.y }
-        let node = BoardNode(kind: .image, frame: frame, title: url.lastPathComponent, text: url.path, strokes: [])
+        let stored = model.importImage(url)
+        let node = BoardNode(kind: .image, frame: frame, title: url.lastPathComponent, text: stored.path, strokes: [])
         model.addNode(node)
         currentCanvas?.select(node.id)
         reveal([frame])
@@ -1921,13 +1971,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     /// Ctrl+Tab / Ctrl+Shift+Tab, Cmd+1~9, Ctrl+1~9, Cmd+Shift+1(Zoom to Fit), Cmd+Shift+Delete(끝난 하위 콘솔 지우기). 키 코드로 봐서 한글 입력 상태에서도 같다.
     /// 그냥 Tab 은 건드리지 않는다(콘솔 안 프로그램의 자동완성).
     func handleConsoleNavigation(_ event: NSEvent) -> Bool {
+        // Home(프로젝트 목록)에서는 보이지 않는 보드의 콘솔로 초점을 옮기지 않는다(친 글이 숨은 콘솔로 갔다).
+        if chrome.showingHome { return false }
         let f = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if event.keyCode == 48, f == .control || f == [.control, .shift] {
             cycleConsole(forward: !f.contains(.shift))
             return true
         }
         // Cmd+Enter: 콘솔 가까이 보기(같은 키로 되돌아감). 입력칸(⌘ Enter 저장 폼)에 초점이 있으면 넘긴다.
-        if [36, 76].contains(event.keyCode), f == .command, !(window?.firstResponder is NSTextView) {
+        if [36, 76].contains(event.keyCode), f == .command, !(window?.firstResponder is NSTextView), !firstResponderIsWeb {
             toggleCloseUp(nil)
             return true
         }

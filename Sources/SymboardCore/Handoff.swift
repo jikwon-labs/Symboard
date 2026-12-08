@@ -19,8 +19,17 @@ public enum Handoff {
     }
 
     /// 표시 사이 내용. 요청문이 다시 찍힌 것과 헷갈리지 않게 마지막 BEGIN 뒤의 END 까지를 쓴다.
+    /// BEGIN 은 그 줄에 다른 글이 뒤따르지 않는 것만 본다. 요청문 메아리("… a line with HANDOFF-BEGIN and a line with …")는
+    /// 같은 줄에 글이 이어져, 답에 표시가 없을 때 요청문 조각("and a line with")을 요약으로 넘기던 것을 막는다.
     public static func extractMarked(_ text: String) -> String? {
-        guard let b = text.range(of: begin, options: .backwards) else { return nil }
+        var searchEnd = text.endIndex
+        var found: Range<String.Index>?
+        while let b = text.range(of: begin, options: .backwards, range: text.startIndex..<searchEnd) {
+            let lineEnd = text[b.upperBound...].firstIndex(of: "\n") ?? text.endIndex
+            if text[b.upperBound..<lineEnd].allSatisfy({ $0.isWhitespace }) { found = b; break }
+            searchEnd = b.lowerBound
+        }
+        guard let b = found else { return nil }
         let rest = text[b.upperBound...]
         guard let e = rest.range(of: end) else { return nil }
         let body = rest[..<e.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)

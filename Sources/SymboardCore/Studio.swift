@@ -206,8 +206,17 @@ public enum Markdown {
         return "<!doctype html><html><head><meta charset='utf-8'><title>\(escape(title))</title><style>\(css)</style></head><body>\(body.joined(separator: "\n"))</body></html>"
     }
 
+    /// 따옴표까지 바꾼다. 예전에는 " 를 두어 링크 주소 [x](#" onmouseover="…") 로 속성을 끼워 JS 를 돌릴 수 있었다.
     static func escape(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "'", with: "&#39;")
+    }
+
+    /// 링크 주소로 쓰면 안 되는 스킴(누르면 스크립트가 돈다).
+    static func safeHref(_ href: String) -> String {
+        let h = href.trimmingCharacters(in: .whitespaces).lowercased()
+        for bad in ["javascript:", "vbscript:", "data:"] where h.hasPrefix(bad) { return "#" }
+        return href
     }
 
     static func inline(_ s: String) -> String {
@@ -217,12 +226,21 @@ public enum Markdown {
             (#"\*\*([^*]+)\*\*"#, "<strong>$1</strong>"),
             (#"(?<![*\w])\*([^*]+)\*(?![*\w])"#, "<em>$1</em>"),
             (#"\[\[([^\]]+)\]\]"#, "<em>$1</em>"),
-            (#"\[([^\]]+)\]\(([^)]+)\)"#, "<a href=\"$2\">$1</a>"),
         ]
         for (p, r) in rules {
             t = (try! NSRegularExpression(pattern: p)).stringByReplacingMatches(in: t, range: NSRange(location: 0, length: (t as NSString).length), withTemplate: r)
         }
-        return t
+        // 링크는 주소 스킴을 보고 넣는다.
+        let link = try! NSRegularExpression(pattern: #"\[([^\]]+)\]\(([^)]+)\)"#)
+        let ns = t as NSString
+        var out = "", last = 0
+        for m in link.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            out += "<a href=\"\(safeHref(ns.substring(with: m.range(at: 2))))\">\(ns.substring(with: m.range(at: 1)))</a>"
+            last = m.range.location + m.range.length
+        }
+        out += ns.substring(from: last)
+        return out
     }
 }
 

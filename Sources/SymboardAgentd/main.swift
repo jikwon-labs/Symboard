@@ -27,7 +27,11 @@ let build = argument("--build") ?? "dev"
 
 // 한 상태 폴더에 하나만. 잠금은 프로세스가 끝나면 저절로 풀린다.
 // 막 끝나는 옛 agentd 가 아직 쥐고 있을 수 있어 2초까지 다시 해 본다.
-let lockFD = open(lockPath, O_CREAT | O_RDWR, 0o600)
+// 여기서 여는 파일(잠금·소켓)은 콘솔 프로세스에 물려주지 않는다(forkpty 뒤 execve 가 닫게).
+// 물려주면 콘솔에서 nohup·disown 으로 남긴 프로세스가 잠금을 계속 쥐어, 다음 agentd 가 잠금을 못 잡고 조용히 끝났다.
+func closeOnExec(_ fd: Int32) { _ = fcntl(fd, F_SETFD, fcntl(fd, F_GETFD) | FD_CLOEXEC) }
+
+let lockFD = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
 guard lockFD >= 0 else { exit(1) }
 var locked = false
 for _ in 0..<40 {
@@ -51,6 +55,9 @@ final class Session: LocalProcessDelegate {
     var endedAt: Date?
     var atPrompt: Bool?
     var subscribers: [ObjectIdentifier: Client] = [:]
+    /// 끝난 프로세스를 거뒀는지(waitpid). 좀비가 남지 않게 tick 이 몇 번 더 시도한다.
+    var reaped = false
+    var reapTries = 0
     unowned let daemon: Daemon
 
     init(id: UUID, cols: Int, rows: Int, daemon: Daemon) {
@@ -69,7 +76,7 @@ final class Session: LocalProcessDelegate {
         ring.append(slice)
         guard !subscribers.isEmpty else { return }
         let frame = AgentdFrame(.output, id: id, payload: Data(slice)).encoded()
-        for c in subscribers.values { c.send(frame) }
+        for c in subscribers.values { c.sendOutput(frame, session: id) }
     }
 
     func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
@@ -106,11 +113,12 @@ final class Session: LocalProcessDelegate {
         guard pid > 0 else { return }
         killpg(pid, SIGHUP)
         killpg(pid, SIGTERM)
+        // 멈춘(Pause) 콘솔은 SIGCONT 를 받아야 SIGTERM 을 처리한다.
+        killpg(pid, SIGCONT)
         queue.asyncAfter(deadline: .now() + 3) {
             if killpg(pid, 0) == 0 { killpg(pid, SIGKILL) }
-            var st: Int32 = 0
-            _ = waitpid(pid, &st, WNOHANG)
         }
+        // 거두기(waitpid)는 tick 이 한다. SIGKILL 바로 뒤 한 번만 보면 아직 안 죽어 좀비로 남았다.
     }
 
     /// 셸 콘솔이 프롬프트에서 쉬는지. 앞 프로세스 그룹이 셸 자신이면 true.
@@ -132,6 +140,10 @@ final class Client {
     private var writeSource: DispatchSourceWrite?
     private var writeArmed = false
     private(set) var closed = false
+    /// 보낼 것이 high 를 넘어 출력을 건너뛰기 시작한 콘솔들. low 아래로 빠지면 최근 출력(ring)으로 화면을 다시 맞춘다.
+    private var lagging = Set<UUID>()
+    static let highWater = 8 * 1024 * 1024
+    static let lowWater = 1 * 1024 * 1024
     unowned let daemon: Daemon
 
     init(fd: Int32, daemon: Daemon) {
@@ -175,24 +187,54 @@ final class Client {
 
     func send(_ frame: AgentdFrame) { send(frame.encoded()) }
 
+    /// 콘솔 출력. 앱이 읽는 속도보다 빨리 쏟아지면(cat 큰 파일, yes) 끊지 않고 그 콘솔의 출력만 잠시 건너뛴다.
+    /// 예전에는 64MB 를 넘으면 연결을 끊어, 앱이 모든 콘솔을 끝난 것으로 보이고 다시 붙지도 못했다.
+    func sendOutput(_ data: Data, session: UUID) {
+        guard !closed, !lagging.contains(session) else { return }
+        if outbox.count > Self.highWater { lagging.insert(session); return }
+        send(data)
+    }
+
     func send(_ data: Data) {
         guard !closed else { return }
         outbox.append(data)
-        // 앱이 읽지 않고 멈춰 있으면 끊는다. 다시 붙으면 최근 출력부터 다시 받는다.
+        // 출력이 아닌 것(replay 등)까지 쌓여 앱이 아예 읽지 않는 것으로 보이면 끊는다.
         if outbox.count > 64 * 1024 * 1024 { close(); return }
         flush()
     }
 
     private func flush() {
-        while !outbox.isEmpty {
-            let n = outbox.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-            if n > 0 { outbox.removeFirst(n); continue }
-            if n < 0 && (errno == EAGAIN || errno == EINTR) { break }
-            close()
-            return
+        guard drain() else { return }
+        if !lagging.isEmpty, outbox.count < Self.lowWater {
+            // 건너뛴 콘솔은 화면을 지우고(ESC c) 최근 출력으로 다시 그린다. 앱은 다시 붙을 때와 같은 replay 로 받는다.
+            let ids = lagging
+            lagging = []
+            for id in ids {
+                guard let s = daemon.sessions[id], s.subscribers[ObjectIdentifier(self)] === self else { continue }
+                var payload = Data([0x1b, 0x63])
+                payload.append(s.ring.data)
+                outbox.append(AgentdFrame(.replay, id: id, payload: payload).encoded())
+            }
+            guard drain() else { return }
         }
         if outbox.isEmpty, writeArmed { writeSource?.suspend(); writeArmed = false }
         if !outbox.isEmpty, !writeArmed { writeSource?.resume(); writeArmed = true }
+    }
+
+    /// 쓸 수 있는 만큼 쓴다. 연결이 끊겼으면 false.
+    private func drain() -> Bool {
+        var sent = 0
+        while sent < outbox.count {
+            let n = outbox.withUnsafeBytes { write(fd, $0.baseAddress! + sent, $0.count - sent) }
+            if n > 0 { sent += n; continue }
+            if n < 0 && (errno == EAGAIN || errno == EINTR) { break }
+            outbox.removeFirst(sent)
+            close()
+            return false
+        }
+        // 앞에서 한 번에 잘라 낸다(조각마다 removeFirst 하면 큰 버퍼를 매번 옮긴다).
+        if sent > 0 { outbox.removeFirst(sent) }
+        return true
     }
 
     func close() {
@@ -216,6 +258,8 @@ final class Daemon {
 
     var sessions: [UUID: Session] = [:]
     var clients: [ObjectIdentifier: Client] = [:]
+    /// 목록에서 지웠지만 아직 거두지 못한 프로세스(pid, 남은 시도 수).
+    var unreaped: [(pid: pid_t, tries: Int)] = []
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private var timer: DispatchSourceTimer?
@@ -225,6 +269,7 @@ final class Daemon {
         unlink(socketPath)
         listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
         guard listenFD >= 0 else { exit(1) }
+        closeOnExec(listenFD)
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(socketPath.utf8)
@@ -254,6 +299,7 @@ final class Daemon {
     private func acceptOne() {
         let fd = accept(listenFD, nil, nil)
         guard fd >= 0 else { return }
+        closeOnExec(fd)
         let c = Client(fd: fd, daemon: self)
         clients[ObjectIdentifier(c)] = c
         c.start()
@@ -278,7 +324,10 @@ final class Daemon {
                 c.send(AgentdFrame(.error, id: f.id, json: AgentdError(message: "bad spawn")))
                 return
             }
-            if let old = sessions[f.id], old.running { old.stop() }
+            if let old = sessions[f.id] {
+                if old.running { old.stop() }
+                if !old.reaped, old.process.shellPid > 0 { unreaped.append((old.process.shellPid, 15)) }
+            }
             let s = Session(id: f.id, cols: spec.cols, rows: spec.rows, daemon: self)
             sessions[f.id] = s
             s.subscribers[ObjectIdentifier(c)] = c
@@ -311,12 +360,16 @@ final class Daemon {
             guard let s = sessions[f.id], s.running, let sig = f.decode(AgentdSignal.self)?.sig else { return }
             let pid = s.process.shellPid
             if pid > 0, killpg(getpgid(pid), sig) != 0 { kill(pid, sig) }
+            // 셸 콘솔에서 돌고 있는 명령(npm test 등)은 제 프로세스 그룹에 있어 위 신호를 받지 않는다. 앞 그룹에도 보낸다.
+            let fg = s.process.childfd >= 0 ? tcgetpgrp(s.process.childfd) : -1
+            if pid > 0, fg > 0, fg != getpgid(pid) { killpg(fg, sig) }
         case .kill:
             guard let s = sessions.removeValue(forKey: f.id) else { return }
             if s.running {
                 s.stop()
                 s.markExited(nil)
             }
+            if !s.reaped, s.process.shellPid > 0 { unreaped.append((s.process.shellPid, 15)) }
         case .close:
             if let s = sessions[f.id], !s.running { sessions[f.id] = nil }
         case .shutdown:
@@ -335,7 +388,16 @@ final class Daemon {
             if s.running, !s.process.running {
                 var status: Int32 = 0
                 let r = waitpid(s.process.shellPid, &status, WNOHANG)
+                if r > 0 || (r < 0 && errno == ECHILD) { s.reaped = true }
                 s.markExited(r > 0 ? status : nil)
+                continue
+            }
+            // 끝난 프로세스가 좀비로 남지 않게 몇 초 더 거둬 본다(LocalProcess 가 종료 감시를 끊은 경우).
+            if !s.running, !s.reaped, s.reapTries < 15, s.process.shellPid > 0 {
+                s.reapTries += 1
+                var status: Int32 = 0
+                let r = waitpid(s.process.shellPid, &status, WNOHANG)
+                if r > 0 || (r < 0 && errno == ECHILD) { s.reaped = true }
                 continue
             }
             let fg = s.foreground()
@@ -346,6 +408,12 @@ final class Daemon {
                     for c in s.subscribers.values { c.send(frame) }
                 }
             }
+        }
+        unreaped = unreaped.compactMap { item in
+            var status: Int32 = 0
+            let r = waitpid(item.pid, &status, WNOHANG)
+            if r > 0 || (r < 0 && errno == ECHILD) || item.tries <= 1 { return nil }
+            return (item.pid, item.tries - 1)
         }
         // 끝난 지 사흘 넘은 기록은 버린다(앱을 오래 켜지 않은 경우).
         for (id, s) in sessions where !s.running && s.subscribers.isEmpty {

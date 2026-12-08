@@ -41,6 +41,9 @@ public enum CodexSessions {
         var paths: [String] = []
         var day = startedAfter.addingTimeInterval(-86400)
         let fmt = DateFormatter()
+        // codex 는 그레고리력 날짜로 폴더를 만든다. 사용자 달력(불교력·일본력)을 따르면 2569/… 처럼 엉뚱한 폴더를 봤다.
+        fmt.calendar = Calendar(identifier: .gregorian)
+        fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyy/MM/dd"
         while day <= Date().addingTimeInterval(86400) {
             let dir = root + "/" + fmt.string(from: day)

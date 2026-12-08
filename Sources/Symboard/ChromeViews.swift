@@ -30,7 +30,7 @@ struct TopLeftBar: View {
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "folder.fill").foregroundStyle(Color.symDim)
-                            Text(project.map { ($0 as NSString).lastPathComponent } ?? "No project")
+                            Text(project.map { ($0 as NSString).lastPathComponent } ?? L("No project"))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -615,7 +615,7 @@ struct BottomBar: View {
                             .background(Circle().stroke(Color.symBorder))
                     }
                     .buttonStyle(.plainHit)
-                    .tip(chrome.threadOpen ? "Hide thread" : "Show thread")
+                    .tip(L(chrome.threadOpen ? "Hide thread" : "Show thread"))
                 }
                 Button { c.runCommand() } label: {
                     Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
@@ -744,7 +744,10 @@ struct BranchChip: View {
 
     @ViewBuilder var branchButton: some View {
         if let b = chrome.branch {
-            Button { chrome.gitOpen.toggle() } label: { chip(b) }
+            Button {
+                if chrome.gitOpen { chrome.gitOpen = false }
+                else if Date().timeIntervalSince(chrome.gitClosedAt) > 0.3 { chrome.gitOpen = true }
+            } label: { chip(b) }
                 .buttonStyle(.plainHit)
                 .tip(L("Branch and changes: click to commit"))
                 .popover(isPresented: $chrome.gitOpen, arrowEdge: .top) {

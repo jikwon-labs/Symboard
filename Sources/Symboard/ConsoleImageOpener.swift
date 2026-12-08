@@ -36,9 +36,8 @@ extension WebLinkOpener {
             controller.chrome.flash(L("Could not copy the image"))
             return
         }
-        let size = ImageContent.loadImage(path: copy.path)?.size ?? CGSize(width: 400, height: 300)
-        let scale = min(1, 520 / max(size.width, 1))
-        let f = controller.besideFrame(w: size.width * scale, h: size.height * scale, near: consoleID)
+        let size = AppModel.imageFrameSize(ImageContent.loadImage(path: copy.path)?.size ?? CGSize(width: 400, height: 300))
+        let f = controller.besideFrame(w: size.width, h: size.height, near: consoleID)
         let node = BoardNode(kind: .image, frame: f, title: source.lastPathComponent, text: copy.path, strokes: [])
         model.addNode(node, to: wsID)
         model.mutateWorkspace(wsID) { w in

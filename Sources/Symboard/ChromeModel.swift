@@ -85,7 +85,10 @@ final class ChromeModel: ObservableObject {
     @Published var shapeOpen = false
     /// 아래 왼쪽 브랜치 칩에서 여는 git 카드.
     @Published var gitCard: GitCardModel?
-    @Published var gitOpen = false
+    @Published var gitOpen = false { didSet { if oldValue && !gitOpen { gitClosedAt = Date() } } }
+    /// git 팝오버가 마지막으로 닫힌 때. 열린 팝오버 밖(칩)을 누르면 팝오버가 먼저 닫히고 곧바로 칩 단추가 다시 열어,
+    /// 칩으로는 닫을 수 없었다. 방금 닫혔으면 칩 누르기를 닫기로 본다.
+    var gitClosedAt = Date.distantPast
     @Published var usageOpen = false
     @Published var accountsOpen = false
     /// 보기 전용 공유(14차): 켜져 있는지, 링크(쓸 만한 주소부터), 보는 사람 수, 공유한 작업공간 이름, 팝오버.

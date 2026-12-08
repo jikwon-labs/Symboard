@@ -52,7 +52,9 @@ PLIST
 # 서명: Developer ID 인증서가 키체인에 있으면 그걸로, 없으면 임시(ad-hoc) 서명.
 # 안쪽 실행 파일부터 서명하고 마지막에 앱 전체를 서명한다.
 ID="${SIGN_IDENTITY:-Developer ID Application: jikwon seo (K6599UJ4KM)}"
-if security find-identity -v -p codesigning | grep -qF "$ID"; then
+# 목록을 먼저 받아 둔다. pipefail 아래 grep -q 가 먼저 끝나면 security 가 SIGPIPE 로 실패해, 인증서가 있어도 임시 서명으로 빠질 수 있었다.
+IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+if grep -qF "$ID" <<<"$IDENTITIES"; then
   codesign --force --options runtime --timestamp --sign "$ID" "$APP/Contents/MacOS/symboard-mcp"
   codesign --force --options runtime --timestamp --sign "$ID" "$APP/Contents/MacOS/symboard-agentd"
   codesign --force --options runtime --timestamp --sign "$ID" "$APP"

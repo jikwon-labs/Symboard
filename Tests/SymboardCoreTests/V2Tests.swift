@@ -142,12 +142,10 @@ import Testing
 @Suite struct BoardHelperTests {
     @Test func moveCardAcrossColumnsMigratesOldCards() {
         var cols = [KanbanColumn(title: "A", cards: ["one", "two"]), KanbanColumn(title: "B")]
+        // 1차 글자 카드도 화면에 보인 id 그대로 옮겨진다(id 가 읽을 때마다 바뀌지 않는다).
+        #expect(cols[0].allCards.map(\.id) == cols[0].allCards.map(\.id))
         let id = cols[0].allCards[0].id
-        // allCards 는 매번 새 id 를 만들므로, 먼저 옮겨 둔 뒤 id 로 찾는다.
-        Board.move(card: id, to: cols[1].id, at: nil, in: &cols)
-        #expect(cols[0].items!.count == 2)
-        let first = cols[0].items![0].id
-        Board.move(card: first, to: cols[1].id, at: 0, in: &cols)
+        Board.move(card: id, to: cols[1].id, at: 0, in: &cols)
         #expect(cols[0].items!.map(\.title) == ["two"])
         #expect(cols[1].items!.map(\.title) == ["one"])
         #expect(cols[0].cards.isEmpty)

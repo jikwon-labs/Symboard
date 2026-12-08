@@ -11,6 +11,7 @@ final class PlanUsageProbe {
     private var phase = 0
     private var timer: Timer?
     private var done: (([PlanLimit], String?) -> Void)?
+    private var runID: UUID?
 
     var running: Bool { term != nil }
     /// 마지막으로 읽은 화면(디버그 `usageProbe` 로 본다).
@@ -20,8 +21,14 @@ final class PlanUsageProbe {
     func run(cwd: String, configDir: String?, completion: @escaping ([PlanLimit], String?) -> Void) {
         guard term == nil else { return }
         done = completion
+        // 앞 회차의 늦은 종료 알림(끝낸 뒤 1.5초 지나 프로세스를 끈다)이 이번 회차를 끝내지 않게 회차 표를 본다.
+        let run = UUID()
+        runID = run
         let t = HeadlessTerminal(queue: .main, options: TerminalOptions(cols: 110, rows: 60)) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finish([], "claude exited") }
+            MainActor.assumeIsolated {
+                guard let self, self.runID == run else { return }
+                self.finish([], "claude exited")
+            }
         }
         term = t
         var env = ProcessEnvironment.base()
@@ -73,12 +80,13 @@ final class PlanUsageProbe {
     }
 
     private func finish(_ limits: [PlanLimit], _ error: String?) {
+        runID = nil
         timer?.invalidate(); timer = nil
         if let t = term {
             term = nil
             t.send("\u{1b}")
             t.send("/exit\r")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { t.process.terminate() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ProbeProcess.stop(t.process) }
         }
         let cb = done; done = nil
         cb?(limits, error)
@@ -96,6 +104,7 @@ final class CodexStatusProbe {
     private var escapedUpdate = false
     private var timer: Timer?
     private var done: (([PlanLimit], String?) -> Void)?
+    private var runID: UUID?
     private(set) var lastScreen = ""
 
     var running: Bool { term != nil }
@@ -103,8 +112,14 @@ final class CodexStatusProbe {
     func run(cwd: String, configDir: String?, completion: @escaping ([PlanLimit], String?) -> Void) {
         guard term == nil else { return }
         done = completion
+        // 앞 회차의 늦은 종료 알림(끝낸 뒤 1.5초 지나 프로세스를 끈다)이 이번 회차를 끝내지 않게 회차 표를 본다.
+        let run = UUID()
+        runID = run
         let t = HeadlessTerminal(queue: .main, options: TerminalOptions(cols: 120, rows: 50)) { [weak self] _ in
-            MainActor.assumeIsolated { self?.finish([], "codex exited") }
+            MainActor.assumeIsolated {
+                guard let self, self.runID == run else { return }
+                self.finish([], "codex exited")
+            }
         }
         term = t
         var env = ProcessEnvironment.base()
@@ -162,14 +177,34 @@ final class CodexStatusProbe {
     }
 
     private func finish(_ limits: [PlanLimit], _ error: String?) {
+        runID = nil
         timer?.invalidate(); timer = nil
         if let t = term {
             term = nil
             t.send("\u{3}")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { t.send("\u{3}") }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { t.process.terminate() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { ProbeProcess.stop(t.process) }
         }
         let cb = done; done = nil
         cb?(limits, error)
+    }
+}
+
+/// 확인용으로 띄운 CLI 를 끈다. LocalProcess.terminate 는 셸에만 SIGTERM 을 보내고 종료 감시를 끊어 waitpid 를 하지 않아
+/// 15분마다 좀비가 하나씩 남았다. 프로세스 그룹에 보내고, 남으면 SIGKILL 한 뒤 거둔다.
+enum ProbeProcess {
+    @MainActor static func stop(_ process: LocalProcess) {
+        let pid = process.shellPid
+        process.terminate()
+        guard pid > 0 else { return }
+        killpg(pid, SIGTERM)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+            if killpg(pid, 0) == 0 { killpg(pid, SIGKILL) }
+            for _ in 0..<20 {
+                var st: Int32 = 0
+                if waitpid(pid, &st, WNOHANG) != 0 { return }
+                usleep(100_000)
+            }
+        }
     }
 }

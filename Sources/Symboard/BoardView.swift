@@ -422,6 +422,8 @@ final class CanvasView: NSView {
         }
         // 팀이 없어진 노드는 다시 보이게.
         for n in ws.nodes where n.teamID == nil || !live.contains(n.teamID!) { nodeViews[n.id]?.isHidden = false }
+        // 그룹을 접어 노드만 숨기면(자리는 그대로) 파동이 빈자리에서 계속 퍼졌다. 숨김을 맞춘다.
+        for (id, r) in ripples { r.syncHidden(nodeViews[id]?.isHidden ?? true) }
         layoutLinks()
     }
 
@@ -503,6 +505,9 @@ final class CanvasView: NSView {
     private func applyOrder(_ ws: Workspace) {
         var rank: [ObjectIdentifier: Int] = [:]
         for (i, n) in ws.nodes.enumerated() { if let v = nodeViews[n.id] { rank[ObjectIdentifier(v)] = i * 2 } }
+        // 눌러서 앞으로 가져온 노드는 맨 위를 지킨다. 예전에는 다음 노드 추가·삭제 때 모델 순서로 돌아가 다시 밑으로 깔렸다.
+        // 모델 순서는 바꾸지 않는다(누를 때마다 되돌리기 기록이 생기지 않게).
+        if let f = frontNodeID, let v = nodeViews[f] { rank[ObjectIdentifier(v)] = ws.nodes.count * 2 + 1 }
         // 다이어그램 화살표는 가장 위 도형·글자 바로 위, 콘솔 같은 창형 노드보다는 아래.
         let topFlat = ws.nodes.enumerated().filter { NodeView.isHeaderless($0.element.kind) }.map { $0.offset * 2 }.max() ?? -2
         let arrowRank = topFlat + 1
@@ -526,7 +531,11 @@ final class CanvasView: NSView {
         box.release()
     }
 
+    /// 마지막으로 앞으로 가져온 노드(applyOrder 가 맨 위로 둔다).
+    private var frontNodeID: UUID?
+
     func bringToFront(_ v: NodeView) {
+        frontNodeID = v.nodeID
         guard subviews.last !== v, subviews.dropLast().last !== v || subviews.last !== inkView else { return }
         // 터미널 뷰가 창에서 떨어지지 않도록 removeFromSuperview 대신 순서만 바꾼다.
         sortSubviews({ a, b, ctx in
@@ -620,7 +629,9 @@ final class CanvasView: NSView {
             }
         } else if case .place(let p) = tool, let h = hoverPoint {
             let s = p.size
-            let r = NSRect(x: h.x - s.width / 2, y: h.y - 20, width: s.width, height: s.height)
+            // 실제로 놓는 자리(MainWindowController.place)와 같게: 도형은 가운데, 나머지는 위쪽 20pt.
+            let isShape: Bool = { if case .shape = p { return true }; return false }()
+            let r = NSRect(x: h.x - s.width / 2, y: isShape ? h.y - s.height / 2 : h.y - 20, width: s.width, height: s.height)
             let path = NSBezierPath(roundedRect: r, xRadius: 12, yRadius: 12)
             path.lineWidth = 1.5 / max(mag, 0.2)
             path.setLineDash([6 / max(mag, 0.2), 5 / max(mag, 0.2)], count: 2, phase: 0)
@@ -890,10 +901,10 @@ final class CanvasView: NSView {
         guard !urls.isEmpty else { return false }
         var p = CanvasGeometry.modelPoint(convert(sender.draggingLocation, from: nil))
         for url in urls {
-            let size = NSImage(contentsOf: url)?.size ?? CGSize(width: 400, height: 300)
-            let scale = min(1, 520 / max(size.width, 1))
-            let node = BoardNode(kind: .image, frame: Rect(x: p.x, y: p.y, w: size.width * scale, h: size.height * scale),
-                                 title: url.lastPathComponent, text: url.path, strokes: [])
+            let size = AppModel.imageFrameSize(NSImage(contentsOf: url)?.size ?? CGSize(width: 400, height: 300))
+            let stored = model.importImage(url)
+            let node = BoardNode(kind: .image, frame: Rect(x: p.x, y: p.y, w: size.width, h: size.height),
+                                 title: url.lastPathComponent, text: stored.path, strokes: [])
             model.addNode(node, to: workspaceID)
             p.x += 30; p.y += 30
         }

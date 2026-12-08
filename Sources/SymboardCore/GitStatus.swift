@@ -6,6 +6,9 @@ public struct GitStatus: Equatable, Sendable {
         /// 두 글자 상태(XY). 추적 안 된 파일은 "??".
         public var code: String
         public var path: String
+        /// 이름을 바꾼(2 줄) 변경의 옛 경로. 커밋할 때 옛 경로의 삭제도 같이 넣어야 이름 바꾸기가 반만 커밋되지 않는다.
+        public var origPath: String?
+        public init(code: String, path: String, origPath: String? = nil) { self.code = code; self.path = path; self.origPath = origPath }
     }
 
     public var branch: String
@@ -16,10 +19,16 @@ public struct GitStatus: Equatable, Sendable {
 
     public var isClean: Bool { changes.isEmpty }
 
+    /// `-z` 로 받은 출력(NUL 로 나뉨)과 예전 줄 출력을 모두 읽는다. 앱은 `-z` 를 쓴다.
+    /// `-z` 가 아니면 git 이 한글 등 ASCII 밖 경로를 "\353\251..." 처럼 따옴표로 감싸, 그 글자를 그대로 git add 에 넘기면 커밋이 실패했다.
     public static func parse(_ text: String) -> GitStatus {
         var s = GitStatus(branch: "(unknown)", upstream: nil, ahead: 0, behind: 0, changes: [])
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            let line = String(raw)
+        let nul = text.contains("\0")
+        let records = text.split(separator: nul ? "\0" : "\n", omittingEmptySubsequences: true).map(String.init)
+        var i = 0
+        while i < records.count {
+            let line = records[i]
+            i += 1
             if line.hasPrefix("# branch.head ") {
                 s.branch = String(line.dropFirst("# branch.head ".count))
             } else if line.hasPrefix("# branch.upstream ") {
@@ -29,16 +38,26 @@ public struct GitStatus: Equatable, Sendable {
                     if part.hasPrefix("+") { s.ahead = Int(part.dropFirst()) ?? 0 }
                     if part.hasPrefix("-") { s.behind = Int(part.dropFirst()) ?? 0 }
                 }
-            } else if line.hasPrefix("1 ") || line.hasPrefix("u ") {
+            } else if line.hasPrefix("1 ") {
                 // 1 XY sub mH mI mW hH hI path
-                let f = line.split(separator: " ", maxSplits: 8)
+                let f = line.split(separator: " ", maxSplits: 8, omittingEmptySubsequences: false)
                 if f.count >= 9 { s.changes.append(Change(code: String(f[1]), path: String(f[8]))) }
+            } else if line.hasPrefix("u ") {
+                // u XY sub m1 m2 m3 mW h1 h2 h3 path (충돌. 앞 칸이 1 줄보다 둘 많다)
+                let f = line.split(separator: " ", maxSplits: 10, omittingEmptySubsequences: false)
+                if f.count >= 11 { s.changes.append(Change(code: String(f[1]), path: String(f[10]))) }
             } else if line.hasPrefix("2 ") {
-                // 2 XY sub mH mI mW hH hI Xscore path<TAB>orig
-                let f = line.split(separator: " ", maxSplits: 9)
+                // 2 XY sub mH mI mW hH hI Xscore path, 옛 경로는 -z 면 다음 칸, 아니면 TAB 뒤.
+                let f = line.split(separator: " ", maxSplits: 9, omittingEmptySubsequences: false)
                 if f.count >= 10 {
-                    let path = f[9].split(separator: "\t").first.map(String.init) ?? String(f[9])
-                    s.changes.append(Change(code: String(f[1]), path: path))
+                    var path = String(f[9]), orig: String?
+                    if nul {
+                        if i < records.count { orig = records[i]; i += 1 }
+                    } else if let tab = path.firstIndex(of: "\t") {
+                        orig = String(path[path.index(after: tab)...])
+                        path = String(path[..<tab])
+                    }
+                    s.changes.append(Change(code: String(f[1]), path: path, origPath: orig))
                 }
             } else if line.hasPrefix("? ") {
                 s.changes.append(Change(code: "??", path: String(line.dropFirst(2))))

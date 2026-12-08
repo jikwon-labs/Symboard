@@ -178,6 +178,11 @@ final class MentionTextField: NSTextField, NSTextFieldDelegate {
     /// 바깥(SwiftUI 바인딩)에서 글이 바뀌었을 때만 반영한다. 조합 중에는 건드리지 않는다.
     func setExternal(_ text: String) {
         if let ed = activeEditor {
+            // 보내기로 비우는 것(빈 글)은 조합 중이어도 비운다. 막으면 보낸 글이 남아 다음 Enter 에 한 번 더 보냈다.
+            if text.isEmpty, ed.hasMarkedText() {
+                ed.inputContext?.discardMarkedText()
+                ed.unmarkText()
+            }
             guard ed.string != text, !ed.hasMarkedText() else { return }
             ed.string = text
             ed.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))

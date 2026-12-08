@@ -172,7 +172,11 @@ final class SessionManager {
             if let sid = plan.sessionID { node.terminal?.sessionID = sid }
         }
         if spec.agent == .codex && spec.sessionID == nil {
-            CodexSessionFinder.watch(for: s.nodeID, cwd: spec.cwd, startedAfter: Date().addingTimeInterval(-2), configDir: profile?.agent == .codex ? profile?.configDir : nil) { [weak self] sid in
+            let nodeID = s.nodeID
+            CodexSessionFinder.watch(for: s.nodeID, cwd: spec.cwd, startedAfter: Date().addingTimeInterval(-2), configDir: profile?.agent == .codex ? profile?.configDir : nil,
+                                     taken: { [weak self] in
+                                         Set((self?.model.state.workspaces ?? []).flatMap(\.nodes).filter { $0.id != nodeID && $0.terminal?.agent == .codex }.compactMap(\.terminal?.sessionID))
+                                     }) { [weak self] sid in
                 self?.model.mutateNode(s.nodeID) { $0.terminal?.sessionID = sid }
             }
         }
@@ -225,6 +229,9 @@ final class SessionManager {
         sessions[nodeID]?.terminate()
         sessions[nodeID] = nil
         statuses[nodeID] = nil
+        // 아직 화면에 붙지 않은(한 번도 보지 않은 작업공간의) agentd 콘솔도 끈다. 예전에는 작업공간·프로젝트를 지워도
+        // 이런 콘솔은 다음 실행까지 보이지 않게 계속 돌았다.
+        if adoptable.removeValue(forKey: nodeID) != nil { agentd?.send(AgentdFrame(.kill, id: nodeID)) }
     }
 
     func terminateAll() {

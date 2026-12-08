@@ -30,7 +30,9 @@ PREV_TAG="$(git describe --tags --abbrev=0 2>/dev/null || true)"
 echo "== $CUR → $NEW"
 sed -i '' -E "s/(version = \")[0-9]+\.[0-9]+\.[0-9]+(\")/\1$NEW\2/" "$VERSION_FILE"
 restore() { git checkout -- "$VERSION_FILE"; }
-trap 'echo "release: 실패해서 버전 파일을 되돌린다" >&2; restore' ERR
+# ERR 가 아니라 EXIT 에 건다. die(exit 1)·Ctrl+C 는 ERR 를 타지 않아 버전 파일이 고쳐진 채 남았다.
+RESTORE=1
+trap 'if [ "$RESTORE" = 1 ]; then echo "release: 끝나지 않아서 버전 파일을 되돌린다" >&2; restore; fi' EXIT
 
 echo "== 시험"
 swift test
@@ -40,7 +42,7 @@ NOTARIZE=1 scripts/bundle.sh
 [ -f build/Symboard.zip ] || die "build/Symboard.zip 이 없다"
 
 if [ "${DRY_RUN:-0}" = 1 ]; then
-  trap - ERR
+  RESTORE=0
   restore
   echo "== DRY_RUN: build/Symboard.zip 까지 만들었다. 커밋·push·릴리스는 하지 않았다."
   exit 0
@@ -64,13 +66,13 @@ cat "$NOTES"
 echo
 read -r -p "v$NEW 를 커밋·태그·push 하고 릴리스를 만들까요? [y/N] " ok
 if [ "$ok" != y ] && [ "$ok" != Y ]; then
-  trap - ERR
+  RESTORE=0
   restore
   rm -f "$NOTES"
   die "취소했다(버전 파일을 되돌렸다)"
 fi
 
-trap - ERR
+RESTORE=0
 git add "$VERSION_FILE"
 git commit -m "chore: v$NEW 배포"
 git tag -a "v$NEW" -m "Symboard $NEW"

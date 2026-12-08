@@ -193,7 +193,9 @@ public struct UsageStats: Equatable, Sendable {
     public static func compute(_ records: [UsageRecord], now: Date = Date(), calendar: Calendar = .current) -> UsageStats {
         var s = UsageStats()
         guard !records.isEmpty else { return s }
-        let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd"; fmt.calendar = calendar; fmt.timeZone = calendar.timeZone
+        // 기록의 day 는 그레고리력(en_US_POSIX)으로 적혀 있다. 같은 꼴로 맞춰야 불교력·일본력 사용자의 연속 일수가 0 이 되지 않는다.
+        let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd"; fmt.calendar = Calendar(identifier: .gregorian)
+        fmt.locale = Locale(identifier: "en_US_POSIX"); fmt.timeZone = calendar.timeZone
         var modelOut: [String: Int] = [:]
         var sessionSpan: [String: (Date, Date)] = [:]
         for r in records {

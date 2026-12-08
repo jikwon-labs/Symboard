@@ -57,7 +57,7 @@ final class DebugBridge {
         let model = controller.model
         let nodes = model.selectedWorkspace.nodes
         func node(_ c: [String: Any]) -> BoardNode? {
-            guard let i = c["index"] as? Int, i >= 0, i < nodes.count else { return nil }
+            guard let i = c["index"] as? Int, i >= 0, nodes.indices.contains(i) else { return nil }
             return nodes[i]
         }
         switch op {
@@ -67,7 +67,7 @@ final class DebugBridge {
         case "newTerminal":
             let agent = AgentKind(rawValue: cmd["agent"] as? String ?? "shell") ?? .shell
             var profileID: UUID?
-            if let pi = cmd["profile"] as? Int, pi < model.state.profiles.count { profileID = model.state.profiles[pi].id }
+            if let pi = cmd["profile"] as? Int, model.state.profiles.indices.contains(pi) { profileID = model.state.profiles[pi].id }
             var spec = TerminalSpec(agent: agent, executable: cmd["executable"] as? String,
                                     extraArgs: cmd["args"] as? [String] ?? [], cwd: cmd["cwd"] as? String ?? NSHomeDirectory(),
                                     profileID: profileID)
@@ -105,7 +105,7 @@ final class DebugBridge {
             } else { log.append("send: no node") }
         case "sendKey":
             if let n = node(cmd), let s = model.sessions.session(for: n.id), let code = cmd["byte"] as? Int {
-                s.view.send([UInt8(code)])
+                if let b = UInt8(exactly: code) { s.view.send([b]) }
                 log.append("sendKey \(code)")
             }
         case "screen":
@@ -163,7 +163,7 @@ final class DebugBridge {
         case "loops":
             for r in model.loops.rows { log.append("loop \(r.nodeTitle) \(r.trigger) enabled=\(r.enabled) runs=\(r.runs) \(r.note)") }
         case "handoff":
-            if let i = cmd["from"] as? Int, let j = cmd["to"] as? Int, i < nodes.count, j < nodes.count {
+            if let i = cmd["from"] as? Int, let j = cmd["to"] as? Int, nodes.indices.contains(i), nodes.indices.contains(j) {
                 _ = model.handoff
                 model.handoff.start(source: nodes[i].id, target: nodes[j].id, note: "", autoSend: true)
                 log.append("handoff started")
@@ -205,7 +205,8 @@ final class DebugBridge {
         case "studioPDF":
             if let st = controller.studio?.studio, let md = cmd["md"] as? String, let out = cmd["out"] as? String {
                 st.exportPDF(from: URL(fileURLWithPath: md), to: URL(fileURLWithPath: out)) { [weak self] ok in
-                    try? "pdf \(ok)".write(to: self!.dir.appendingPathComponent("pdf.txt"), atomically: true, encoding: .utf8)
+                    guard let self else { return }
+                    try? "pdf \(ok)".write(to: self.dir.appendingPathComponent("pdf.txt"), atomically: true, encoding: .utf8)
                 }
                 log.append("pdf started")
             }
@@ -244,7 +245,7 @@ final class DebugBridge {
             log.append("pen")
         case "stroke":
             // 캔버스 좌표 점들을 따라 마우스를 끈다. 펜이 켜져 있으면 보드나 이미지 노드 위에 그려진다.
-            if let canvas = controller.currentCanvas, let pts = cmd["points"] as? [[Double]], pts.count > 1 {
+            if let canvas = controller.currentCanvas, let pts = cmd["points"] as? [[Double]], pts.count > 1, pts.allSatisfy({ $0.count >= 2 }) {
                 for (i, q) in pts.enumerated() {
                     let p = canvas.convert(CanvasGeometry.viewPoint(Point(x: q[0], y: q[1])), to: nil)
                     let type: NSEvent.EventType = i == 0 ? .leftMouseDown : (i == pts.count - 1 ? .leftMouseUp : .leftMouseDragged)
@@ -362,7 +363,7 @@ final class DebugBridge {
         case "fit":
             controller.zoomToFit(nil)
         case "selectWorkspace":
-            if let i = cmd["index"] as? Int, i < model.state.workspaces.count { model.selectWorkspace(model.state.workspaces[i].id) }
+            if let i = cmd["index"] as? Int, model.state.workspaces.indices.contains(i) { model.selectWorkspace(model.state.workspaces[i].id) }
         case "addWorkspace":
             model.addWorkspace(name: cmd["name"] as? String ?? "Workspace")
         case "panelTab":
@@ -439,17 +440,17 @@ final class DebugBridge {
             log.append("chrome tool=\(ch.tool) zoom=\(ch.zoomPercent) live=\(ch.liveCount) branch=\(ch.branch ?? "-") changes=\(ch.changeCount) home=\(ch.showingHome)")
         case "link":
             // from: 노드 번호, to: 노드 번호 또는 team: 팀 번호
-            if let i = cmd["from"] as? Int, i < nodes.count, let nv = controller.currentCanvas?.nodeViews[nodes[i].id] {
-                if let j = cmd["to"] as? Int, j < nodes.count { nv.link(to: nodes[j].id) }
-                if let t = cmd["team"] as? Int, t < model.selectedWorkspace.teams.count { nv.link(to: model.selectedWorkspace.teams[t].id) }
+            if let i = cmd["from"] as? Int, nodes.indices.contains(i), let nv = controller.currentCanvas?.nodeViews[nodes[i].id] {
+                if let j = cmd["to"] as? Int, nodes.indices.contains(j) { nv.link(to: nodes[j].id) }
+                if let t = cmd["team"] as? Int, model.selectedWorkspace.teams.indices.contains(t) { nv.link(to: model.selectedWorkspace.teams[t].id) }
                 log.append("linked")
             }
         case "collapse":
-            if let t = cmd["team"] as? Int, t < model.selectedWorkspace.teams.count {
+            if let t = cmd["team"] as? Int, model.selectedWorkspace.teams.indices.contains(t) {
                 controller.currentCanvas?.setGroup(model.selectedWorkspace.teams[t].id, collapsed: cmd["on"] as? Bool ?? true)
             }
         case "dragGroup":
-            if let t = cmd["team"] as? Int, t < model.selectedWorkspace.teams.count, let canvas = controller.currentCanvas,
+            if let t = cmd["team"] as? Int, model.selectedWorkspace.teams.indices.contains(t), let canvas = controller.currentCanvas,
                let g = canvas.groupViews[model.selectedWorkspace.teams[t].id] {
                 let local = NSPoint(x: g.frame.minX + 30, y: g.frame.minY + 14)
                 let dx = cmd["dx"] as? Double ?? 0, dy = cmd["dy"] as? Double ?? 0
@@ -489,20 +490,20 @@ final class DebugBridge {
             log.append("composer \(cs.teamName) \(cs.tiles)")
         case "wire":
             // orch: 노드 번호, team: 팀 번호 또는 to: 노드 번호
-            if let o = cmd["orch"] as? Int, o < nodes.count {
-                if let t = cmd["team"] as? Int, t < model.selectedWorkspace.teams.count { controller.toggleWire(nodes[o].id, to: model.selectedWorkspace.teams[t].id) }
-                if let j = cmd["to"] as? Int, j < nodes.count { controller.toggleWire(nodes[o].id, to: nodes[j].id) }
+            if let o = cmd["orch"] as? Int, nodes.indices.contains(o) {
+                if let t = cmd["team"] as? Int, model.selectedWorkspace.teams.indices.contains(t) { controller.toggleWire(nodes[o].id, to: model.selectedWorkspace.teams[t].id) }
+                if let j = cmd["to"] as? Int, nodes.indices.contains(j) { controller.toggleWire(nodes[o].id, to: nodes[j].id) }
                 if let on = cmd["connect"] as? Bool { controller.chrome.connectingOrchestrator = on ? nodes[o].id : nil }
                 log.append("wire")
             }
         case "orchSend":
-            if let o = cmd["orch"] as? Int, o < nodes.count {
+            if let o = cmd["orch"] as? Int, nodes.indices.contains(o) {
                 log.append("orchSend \(controller.orchestratorSend(nodes[o].id, text: cmd["text"] as? String ?? ""))")
             }
         case "mission":
             controller.chrome.missionOpen = cmd["open"] as? Bool ?? true
             if let n = node(cmd) { controller.chrome.missionSelected = n.id }
-            if let t = cmd["team"] as? Int, t < model.selectedWorkspace.teams.count { controller.chrome.missionSelected = model.selectedWorkspace.teams[t].id }
+            if let t = cmd["team"] as? Int, model.selectedWorkspace.teams.indices.contains(t) { controller.chrome.missionSelected = model.selectedWorkspace.teams[t].id }
         case "loopsPage":
             controller.chrome.loopsPage = cmd["page"] as? String
         case "loopForm":
@@ -515,7 +516,7 @@ final class DebugBridge {
             if let v = cmd["minutes"] as? Double { d.intervalMinutes = v }
             if let v = cmd["idle"] as? Double { d.idleSeconds = v }
             if let p = cmd["pattern"] as? String { d.pattern = p }
-            if let idx = cmd["targets"] as? [Int] { d.targetAll = false; d.picked = Set(idx.compactMap { $0 < nodes.count ? nodes[$0].id : nil }) }
+            if let idx = cmd["targets"] as? [Int] { d.targetAll = false; d.picked = Set(idx.compactMap { nodes.indices.contains($0) ? nodes[$0].id : nil }) }
             if cmd["all"] as? Bool == true { d.targetAll = true }
             if let r = cmd["runs"] as? Int { d.useRuns = true; d.runs = r }
             if let g = cmd["goalMode"] as? String { d.useGoal = true; d.goalMode = g }
@@ -533,7 +534,7 @@ final class DebugBridge {
                 card.priority = cmd["priority"] as? String
                 card.done = cmd["done"] as? Bool ?? false
                 model.mutateNode(n.id) { node in
-                    guard var cols = node.kanban, ci < cols.count else { return }
+                    guard var cols = node.kanban, cols.indices.contains(ci) else { return }
                     for i in cols.indices where cols[i].items == nil { cols[i].items = cols[i].allCards; cols[i].cards = [] }
                     cols[ci].items!.append(card)
                     node.kanban = cols
@@ -642,7 +643,7 @@ final class DebugBridge {
             // page, agent, scan(실제 CLI 호출), accept, card
             let h = controller.memoryHub
             if let p = cmd["page"] as? String { h.page = p }
-            if let e = cmd["edit"] as? Int, e < h.notes.count { h.editing = h.notes[e]; h.page = "edit" }
+            if let e = cmd["edit"] as? Int, h.notes.indices.contains(e) { h.editing = h.notes[e]; h.page = "edit" }
             if let a = cmd["agent"] as? String { h.agent = a }
             if cmd["scan"] as? Bool == true { h.startScan() }
             if cmd["accept"] as? Bool == true { h.acceptProposals() }
@@ -682,7 +683,7 @@ final class DebugBridge {
         case "accounts":
             if let o = cmd["open"] as? Bool { controller.chrome.accountsOpen = o }
             if let n = cmd["connect"] as? String { let p = model.profiles.connect(name: n, agent: .claude); if cmd["console"] as? Bool == true { controller.openProfileConsole(p, agent: .claude) } }
-            if let i = cmd["use"] as? Int, i < model.state.profiles.count { model.profiles.setActive(model.state.profiles[i].id, for: model.state.profiles[i].agent) }
+            if let i = cmd["use"] as? Int, model.state.profiles.indices.contains(i) { model.profiles.setActive(model.state.profiles[i].id, for: model.state.profiles[i].agent) }
             log.append("accounts profiles=\(model.state.profiles.map(\.name)) active=\(model.state.activeProfiles ?? [:])")
         case "setText":
             if let n = node(cmd) {

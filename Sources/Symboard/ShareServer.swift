@@ -34,7 +34,12 @@ final class ShareServer {
     private var viewers: [ObjectIdentifier: Viewer] = [:]
     /// 콘솔별로 아직 보내지 않은 출력. 짧은 간격으로 모아 보낸다.
     private var pending: [UUID: [UInt8]] = [:]
-    private var hooked: Set<UUID> = []
+    /// 출력을 듣고 있는 콘솔과 그 세션. 보관·되살리기, 지우기·되돌리기로 세션이 새로 생기면 다시 붙는다.
+    private var hooked: [UUID: ObjectIdentifier] = [:]
+    /// 요청 머리를 아직 다 받지 못한 연결. 수와 시간을 제한한다(토큰 없이도 열어 둘 수 있어서).
+    private var unfinished: [ObjectIdentifier: NWConnection] = [:]
+    static let maxUnfinished = 32
+    static let requestTimeout: TimeInterval = 10
     private let listenerKey = UUID()
     private var flushTimer: Timer?
     private var tickObserver: NSObjectProtocol?
@@ -122,8 +127,10 @@ final class ShareServer {
         listener = nil
         for v in viewers.values { v.connection.cancel() }
         viewers.removeAll()
-        for id in hooked { model.sessions.session(for: id)?.rawListeners[listenerKey] = nil }
+        for id in hooked.keys { model.sessions.session(for: id)?.rawListeners[listenerKey] = nil }
         hooked.removeAll()
+        for c in unfinished.values { c.cancel() }
+        unfinished.removeAll()
         pending.removeAll()
         flushTimer?.invalidate(); flushTimer = nil
         pingTimer?.invalidate(); pingTimer = nil
@@ -182,27 +189,42 @@ final class ShareServer {
     // MARK: 연결
 
     private func accept(_ conn: NWConnection) {
+        // 같은 망의 누군가가 연결만 잔뜩 열어 두면 파일 번호가 바닥나 다른 기능까지 망가진다. 수를 넘으면 받지 않고,
+        // 정한 시간 안에 요청을 다 보내지 않는 연결은 닫는다.
+        guard unfinished.count < Self.maxUnfinished else { conn.cancel(); return }
+        let key = ObjectIdentifier(conn)
+        unfinished[key] = conn
         conn.start(queue: .main)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.requestTimeout) { [weak self] in
+            guard let self, let c = self.unfinished.removeValue(forKey: key) else { return }
+            c.cancel()
+        }
         readRequest(conn, buffer: Data())
     }
+
+    /// 요청을 다 받았거나 닫았다.
+    private func finishedReading(_ conn: NWConnection) { unfinished[ObjectIdentifier(conn)] = nil }
 
     private func readRequest(_ conn: NWConnection, buffer: Data) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, done, error in
             MainActor.assumeIsolated {
                 guard let self else { conn.cancel(); return }
+                guard self.unfinished[ObjectIdentifier(conn)] != nil else { conn.cancel(); return }
                 var buf = buffer
                 if let data { buf.append(data) }
                 if let head = ShareLink.requestHead(buf) {
                     // 몸통이 있으면(입력) 다 올 때까지 더 읽는다.
                     let have = buf.count - head.bodyStart
-                    if head.contentLength < 0 || head.contentLength > ShareLink.maxInputBytes { conn.cancel(); return }
+                    if head.contentLength < 0 || head.contentLength > ShareLink.maxInputBytes { self.finishedReading(conn); conn.cancel(); return }
                     if have < head.contentLength {
-                        if error != nil || done { conn.cancel() } else { self.readRequest(conn, buffer: buf) }
+                        if error != nil || done { self.finishedReading(conn); conn.cancel() } else { self.readRequest(conn, buffer: buf) }
                         return
                     }
                     let body = buf.subdata(in: (buf.startIndex + head.bodyStart)..<(buf.startIndex + head.bodyStart + head.contentLength))
+                    self.finishedReading(conn)
                     self.respond(conn, method: head.method, path: head.path, body: body)
                 } else if error != nil || done || buf.count > ShareLink.maxRequestBytes {
+                    self.finishedReading(conn)
                     conn.cancel()
                 } else {
                     self.readRequest(conn, buffer: buf)
@@ -302,7 +324,9 @@ final class ShareServer {
         let path = node?.text ?? ""
         let ext = (path as NSString).pathExtension.lowercased()
         let types = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "heic": "image/heic"]
-        guard let type = types[ext], let body = FileManager.default.contents(atPath: path), body.count < 30_000_000 else {
+        // 크기를 먼저 본다(큰 파일을 통째로 읽은 뒤에야 버리지 않게).
+        let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.intValue ?? Int.max
+        guard let type = types[ext], size < 30_000_000, let body = FileManager.default.contents(atPath: path) else {
             var out = ShareLink.httpHead(status: "404 Not Found", contentType: "text/plain; charset=utf-8", extra: ["Content-Length: 0", "Connection: close"])
             out.append(Data())
             conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
@@ -401,6 +425,12 @@ final class ShareServer {
                 if log.bytes > Self.mirrorLogLimit, !log.askedFull {
                     log.askedFull = true
                     mirrorHooks[id]?.content?.requestFullMirror()
+                }
+                // 부탁한 전체 장면이 끝내 오지 않으면 기록이 끝없이 늘었다. 한도의 네 배를 넘으면 버리고 다시 부탁한다.
+                if log.bytes > Self.mirrorLogLimit * 4 {
+                    mirrors[id] = nil
+                    mirrorHooks[id]?.content?.requestFullMirror()
+                    return
                 }
                 mirrors[id] = log
             }
@@ -561,7 +591,8 @@ final class ShareServer {
                 if let s = model.sessions.session(for: id) {
                     // 이 사람에게 아직 안 간 모아 둔 출력은 지난 출력에 이미 들어 있다.
                     v.send(Self.outEvent(id: c.id, bytes: s.rawTail, reset: true))
-                    v.skipPending.insert(id)
+                    // 지금까지 모아 둔 만큼만 다음 묶음에서 뺀다. 묶음 전체를 빼면 그 사이(최대 0.06초) 온 출력이 빠졌다.
+                    v.skipPending[id] = pending[id]?.count ?? 0
                 }
                 if let tail = chats[id] { v.send(Self.chatEvent(id: c.id, entries: tail.entries, reset: true)) }
             }
@@ -569,10 +600,16 @@ final class ShareServer {
     }
 
     private func hookSessions() {
-        for pair in sharedNodes where !hooked.contains(pair.node.id) {
+        for pair in sharedNodes {
             guard let s = model.sessions.session(for: pair.node.id) else { continue }
-            hooked.insert(pair.node.id)
             let id = pair.node.id
+            if hooked[id] == ObjectIdentifier(s) { continue }
+            // 세션이 새로 생겼으면(되살리기 등) 보는 사람에게 이 콘솔을 처음부터 다시 보낸다.
+            if hooked[id] != nil {
+                pending[id] = nil
+                for v in viewers.values { v.seen.remove(id.uuidString) }
+            }
+            hooked[id] = ObjectIdentifier(s)
             s.rawListeners[listenerKey] = { [weak self] slice in
                 guard let self, !self.viewers.isEmpty else { return }
                 self.pending[id, default: []].append(contentsOf: slice)
@@ -602,9 +639,10 @@ final class ShareServer {
             guard let spec = pair.node.terminal, let path = WebLinkOpener.transcriptPath(spec, model: model) else { continue }
             let id = pair.node.id
             live.insert(id)
-            var tail = chats[id] ?? ChatTail(path: path)
+            // 처음에는 끝부분만 읽는다. 기록이 수백 MB 면 첫 사람이 붙을 때 메인 스레드가 몇 초씩 멈췄다.
+            var tail = chats[id] ?? ChatTail(path: path, firstReadLimit: Self.chatFirstReadLimit)
             var reset = false
-            if tail.path != path { tail = ChatTail(path: path); reset = true }
+            if tail.path != path { tail = ChatTail(path: path, firstReadLimit: Self.chatFirstReadLimit); reset = true }
             let fresh = tail.readNew()
             let firstRead = chats[id] == nil
             chats[id] = tail
@@ -616,6 +654,8 @@ final class ShareServer {
         }
         for id in chats.keys where !live.contains(id) { chats[id] = nil }
     }
+
+    static let chatFirstReadLimit: UInt64 = 4 << 20
 
     /// 콘솔 출력 묶어 보내기(0.06초). 보는 사람이 있을 때만 돈다. 예전에는 공유를 켜 두기만 해도 초당 16번 깨어났다.
     private func startFlushTimer() {
@@ -634,8 +674,10 @@ final class ShareServer {
         let batch = pending
         pending.removeAll(keepingCapacity: true)
         for v in viewers.values {
-            for (id, bytes) in batch where !v.skipPending.contains(id) {
-                v.send(Self.outEvent(id: id.uuidString, bytes: bytes, reset: false))
+            for (id, bytes) in batch {
+                let skip = min(v.skipPending[id] ?? 0, bytes.count)
+                guard skip < bytes.count else { continue }
+                v.send(Self.outEvent(id: id.uuidString, bytes: skip == 0 ? bytes : Array(bytes[skip...]), reset: false))
             }
             v.skipPending.removeAll()
         }
@@ -699,12 +741,19 @@ private final class Viewer {
     var boards: Set<UUID> = []
     /// 조작 링크로 들어왔는지.
     var control = false
-    /// 이번 묶음에서 빼야 하는 콘솔(방금 지난 출력을 통째로 보냄).
-    var skipPending: Set<UUID> = []
+    /// 이번 묶음에서 앞부분을 빼야 하는 콘솔과 그 바이트 수(방금 지난 출력에 이미 들어간 만큼).
+    var skipPending: [UUID: Int] = [:]
+    /// 보냈지만 아직 나가지 않은 바이트. 느린 보는 사람 때문에 메모리가 끝없이 늘지 않게 넘으면 끊는다(다시 붙으면 처음부터 받는다).
+    private var inFlight = 0
+    static let maxInFlight = 32 * 1024 * 1024
     init(connection: NWConnection) { self.connection = connection }
 
     func send(_ data: Data) {
-        connection.send(content: data, completion: .contentProcessed { [connection] error in
+        inFlight += data.count
+        if inFlight > Self.maxInFlight { connection.cancel(); return }
+        let n = data.count
+        connection.send(content: data, completion: .contentProcessed { [weak self, connection] error in
+            MainActor.assumeIsolated { self?.inFlight -= n }
             if error != nil { connection.cancel() }
         })
     }

@@ -150,7 +150,13 @@ public enum LaunchPlanner {
     /// 사용자 로그인 셸을 거쳐 실행하는 인자 배열. nvm 처럼 .zshrc 에서 잡히는 PATH 를 쓰려면 -i 가 필요하다.
     public static func shellWrapped(_ command: [String], shell: String) -> (executable: String, args: [String]) {
         if command.first == shell { return (shell, Array(command.dropFirst())) }
-        return (shell, ["-l", "-i", "-c", "exec \"$0\" \"$@\""] + command)
+        return (shell, ["-l", "-i", "-c", execLine(shell: shell)] + command)
+    }
+
+    /// `셸 -c <이 글> 명령 인자…` 로 뒤의 인자를 그대로 실행하는 한 줄. 인자를 따옴표로 이어 붙이지 않아 셸 문법에 따라 깨지지 않는다.
+    /// fish 는 $0·$@ 가 없어(오류로 콘솔이 뜨지 않았다) -c 뒤 인자를 $argv 로 받는다.
+    public static func execLine(shell: String) -> String {
+        (shell as NSString).lastPathComponent == "fish" ? "exec $argv" : "exec \"$0\" \"$@\""
     }
 }
 

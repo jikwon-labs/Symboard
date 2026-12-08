@@ -191,7 +191,7 @@ final class SettingsWindowController: NSWindowController {
         previewBox.wantsLayer = true
         previewBox.layer?.backgroundColor = Theme.terminalBackground.cgColor
         previewBox.layer?.cornerRadius = 8
-        Theme.paint { [weak previewBox] in previewBox?.layer?.borderColor = Theme.border.cgColor }
+        Theme.paint(owner: previewBox) { [weak previewBox] in previewBox?.layer?.borderColor = Theme.border.cgColor }
         previewBox.layer?.borderWidth = 1
         preview.translatesAutoresizingMaskIntoConstraints = false
         previewBox.addSubview(preview)
@@ -228,7 +228,7 @@ final class SettingsWindowController: NSWindowController {
         for (p, name) in [(maxDepth, "Max chain steps"), (maxOpened, "Max consoles opened by agents")] {
             for n in AgentLimits.choices { p.addItem(withTitle: "\(n)"); p.lastItem?.tag = n }
             p.target = self
-            p.action = #selector(limitsChanged)
+            p.action = #selector(limitsChanged(_:))
             p.setAccessibilityLabel(name)
         }
         for n in ConsoleArchive.minuteChoices { archiveMinutes.addItem(withTitle: L("%d min", n)); archiveMinutes.lastItem?.tag = n }
@@ -336,9 +336,11 @@ final class SettingsWindowController: NSWindowController {
         L10n.apply(m)
     }
 
-    @objc private func limitsChanged() {
-        AgentLimits.setMaxDepth(maxDepth.selectedTag(), Prefs.shared)
-        AgentLimits.setMaxOpened(maxOpened.selectedTag(), Prefs.shared)
+    @objc private func limitsChanged(_ sender: NSPopUpButton) {
+        // 바꾼 칸만 저장한다(고른 것이 없는 칸의 -1 을 함께 쓰지 않게).
+        let n = sender.selectedTag()
+        guard AgentLimits.choices.contains(n) else { return }
+        if sender === maxDepth { AgentLimits.setMaxDepth(n, Prefs.shared) } else { AgentLimits.setMaxOpened(n, Prefs.shared) }
     }
 
     @objc private func updatesChanged() {

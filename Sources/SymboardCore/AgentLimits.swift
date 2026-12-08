@@ -20,7 +20,8 @@ public enum AgentLimits {
     public static func setMaxOpened(_ n: Int, _ prefs: Prefs) { prefs.set(n == defaultOpened ? nil : String(n), for: openedKey) }
 
     static func value(_ prefs: Prefs, _ key: String, _ fallback: Int) -> Int {
-        prefs.string(key).flatMap(Int.init).map { max(1, $0) } ?? fallback
+        // 설정 창의 고르기 범위(1~20)에 맞춘다. 밖의 값이면 창이 아무것도 고르지 못해, 다른 칸을 바꿀 때 엉뚱한 값(-1 등)이 저장됐다.
+        prefs.string(key).flatMap(Int.init).map { min(choices.last ?? 20, max(choices.first ?? 1, $0)) } ?? fallback
     }
 
     /// 콘솔의 단계. 위로 콘솔이 몇 개 있는지(카드 같은 콘솔 아닌 노드는 지나가기만 한다). 순환이 있어도 멈춘다.

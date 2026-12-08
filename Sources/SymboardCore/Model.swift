@@ -125,7 +125,19 @@ public struct KanbanColumn: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// 화면에 쓸 카드 목록(1차 글자 카드도 포함).
-    public var allCards: [KanbanCard] { items ?? cards.map { KanbanCard(title: $0) } }
+    /// 1차 글자 카드의 id 는 열 id 와 순서로 정한다. 예전에는 읽을 때마다 새 id 를 만들어, 화면에 보인 카드를
+    /// 옮기기·완료 표시·고치기에서 찾지 못했다(처음 한 번은 아무 일도 안 일어나거나 새 카드로 열렸다).
+    public var allCards: [KanbanCard] {
+        items ?? cards.enumerated().map { KanbanCard(id: Self.legacyCardID(column: id, index: $0.offset), title: $0.element) }
+    }
+
+    static func legacyCardID(column: UUID, index: Int) -> UUID {
+        var b = column.uuid
+        let i = UInt32(truncatingIfNeeded: index &+ 1)
+        b.12 ^= UInt8(truncatingIfNeeded: i >> 24); b.13 ^= UInt8(truncatingIfNeeded: i >> 16)
+        b.14 ^= UInt8(truncatingIfNeeded: i >> 8); b.15 ^= UInt8(truncatingIfNeeded: i)
+        return UUID(uuid: b)
+    }
 }
 
 public struct KanbanCard: Codable, Equatable, Sendable, Identifiable {

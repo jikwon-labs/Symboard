@@ -20,10 +20,12 @@ final class StudioState: ObservableObject {
     @Published var extraRoots: [URL] = []
     /// 연 파일(탭). 둘 이상이면 위쪽에 탭 줄이 보인다.
     @Published var openFiles: [URL] = []
+    /// 지금 파일을 그대로 다시 저장할 수 없다(너무 크거나, 바이너리, UTF-8 이 아님, 못 읽음). 보기만 한다.
+    @Published var readOnly = false
 
     init(root: URL) { self.root = root }
 
-    var dirty: Bool { text != savedText }
+    var dirty: Bool { !readOnly && text != savedText }
     var lineCount: Int {
         if text.isEmpty { return 0 }
         let n = text.split(separator: "\n", omittingEmptySubsequences: false).count
@@ -44,7 +46,13 @@ final class StudioState: ObservableObject {
         if dirty, let cur = selected { try? text.write(to: cur, atomically: true, encoding: .utf8) }
         selected = url
         if !openFiles.contains(where: { Self.key($0) == Self.key(url) }) { openFiles.append(url) }
-        text = CodeStyle.load(url)
+        if let t = CodeStyle.editableText(url) {
+            readOnly = false
+            text = t
+        } else {
+            readOnly = true
+            text = CodeStyle.load(url)
+        }
         savedText = text
         note = ""
     }
@@ -81,7 +89,7 @@ final class StudioState: ObservableObject {
         if wasCurrent, dirty { try? text.write(to: url, atomically: true, encoding: .utf8); savedText = text }
         openFiles.removeAll { Self.key($0) == k }
         if wasCurrent {
-            if let next = openFiles.last { open(next) } else { selected = nil; text = ""; savedText = "" }
+            if let next = openFiles.last { open(next) } else { selected = nil; text = ""; savedText = ""; readOnly = false }
         }
     }
 
@@ -189,6 +197,7 @@ struct StudioOverlay: View {
                 if studio.selected != nil {
                     Text(L("%d words · ~%d min", w.words, w.minutes)).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.symDim)
                     if studio.dirty { Text(L("• Edited")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: "#E9C46A")) }
+                    if studio.readOnly { Text(L("Read only")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.symDim) }
                 }
                 Spacer()
                 HStack(spacing: 2) {
@@ -217,6 +226,7 @@ struct StudioOverlay: View {
                         .padding(.horizontal, 5).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 4).fill(Color(hex: "#56A8F5").opacity(0.15)))
                     Text(L("%d lines · %@", studio.lineCount, Self.bytes(studio.byteCount))).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.symDim)
                     if studio.dirty { Text(L("• Edited")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: "#E9C46A")) }
+                    if studio.readOnly { Text(L("Read only")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.symDim) }
                     else if !studio.note.isEmpty, studio.note != "Saved" { Text(studio.note).font(.system(size: 11)).foregroundStyle(Color.symAccent) }
                 }
                 Spacer()
@@ -272,14 +282,14 @@ struct StudioOverlay: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if kind == "Markdown" {
             switch studio.mdMode {
-            case "Source": CodeEditor(text: $studio.text, ext: "md").padding(12)
+            case "Source": CodeEditor(text: $studio.text, ext: "md", editable: !studio.readOnly).padding(12)
             case "Graph": LinkGraph2(studio: studio)
             default: HTMLPreview(html: Markdown.html(studio.text, title: studio.selected?.lastPathComponent ?? "", theme: "dark"),
                                  base: studio.selected?.deletingLastPathComponent(),
                                  onLink: { url in studio.followLink(url) })
             }
         } else {
-            CodeEditor(text: $studio.text, ext: studio.selected?.pathExtension ?? "").padding(12)
+            CodeEditor(text: $studio.text, ext: studio.selected?.pathExtension ?? "", editable: !studio.readOnly).padding(12)
         }
     }
 }
@@ -386,7 +396,7 @@ struct CodeEditor: NSViewRepresentable {
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = 10
         scroll.layer?.borderWidth = 1
-        Theme.paint { [weak scroll] in scroll?.layer?.borderColor = Theme.border.cgColor }
+        Theme.paint(owner: scroll) { [weak scroll] in scroll?.layer?.borderColor = Theme.border.cgColor }
         context.coordinator.apply(tv, text)
         return scroll
     }
@@ -394,6 +404,8 @@ struct CodeEditor: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? NSTextView else { return }
+        // 같은 편집기가 다른 파일(읽기 전용 ↔ 편집 가능)로 바뀔 때도 따라가게 한다.
+        if tv.isEditable != editable { tv.isEditable = editable }
         if tv.string != text { context.coordinator.apply(tv, text) }
     }
 

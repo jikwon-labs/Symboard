@@ -28,11 +28,21 @@ public enum LoopEngine {
                                 idleSeconds: TimeInterval, lastOutputAt: Date?) -> LoopDecision {
         guard rule.enabled else { runtime.pending = ""; return .none }
         // 우리가 보낸 문장이 화면에 다시 찍힌 것은 목표·출력 조건에서 뺀다.
-        var text = runtime.pending
-        if !rule.message.isEmpty { text = text.replacingOccurrences(of: rule.message, with: "") }
-        runtime.pending = String(runtime.pending.suffix(400))
+        // 터미널은 긴 입력을 줄바꿈하고 입력 상자 테두리(│)를 끼워 다시 그려서, 빈칸·테두리 글자를 빼고 소문자로 맞춘 글끼리 본다.
+        let message = normalized(rule.message)
+        var text = normalized(runtime.pending)
+        if !message.isEmpty { text = text.replacingOccurrences(of: message, with: "") }
+        // 걸러 낸 글을 남긴다. 예전에는 거르기 전 글을 400자로 잘라, 잘린 반쪽 메아리가 다음 판정에서 걸러지지 않고 목표로 잡혔다.
+        // 메아리가 여러 조각으로 올 수 있어 메시지 길이만큼은 더 남긴다.
+        runtime.pending = String(text.suffix(400 + message.count))
+        // 막 보낸 뒤라면 끝에 걸친 메아리 앞부분(아직 다 오지 않음)은 이번 판정에서 뺀다.
+        if !message.isEmpty, let last = runtime.lastFired, now.timeIntervalSince(last) < 15 {
+            var keys = [normalized(rule.goal)]
+            if case .output(let p) = rule.trigger { keys.append(normalized(p)) }
+            text = Self.droppingEchoPrefix(text, of: message, keys: keys.filter { !$0.isEmpty })
+        }
 
-        if (rule.goalMode ?? "text") == "text", !rule.goal.isEmpty, text.localizedCaseInsensitiveContains(rule.goal) {
+        if (rule.goalMode ?? "text") == "text", !rule.goal.isEmpty, !normalized(rule.goal).isEmpty, text.contains(normalized(rule.goal)) {
             runtime.pending = ""
             return .stop(reason: "goal")
         }
@@ -49,11 +59,34 @@ public enum LoopEngine {
             // 보낸 뒤 노드가 한 번도 출력하지 않았으면 다시 보내지 않는다.
             if let last = runtime.lastFired, (lastOutputAt ?? .distantPast) <= last { return .none }
         case .output(let pattern):
-            guard !pattern.isEmpty, text.localizedCaseInsensitiveContains(pattern) else { return .none }
+            let p = normalized(pattern)
+            guard !p.isEmpty, text.contains(p) else { return .none }
             runtime.pending = ""
         }
         runtime.lastFired = now
         return .fire
+    }
+
+    /// 빈칸·줄바꿈·상자 테두리 글자를 빼고 소문자로. 이미 맞춘 글에 다시 써도 같다.
+    static func normalized(_ s: String) -> String {
+        String(String.UnicodeScalarView(s.unicodeScalars.filter { u in
+            !CharacterSet.whitespacesAndNewlines.contains(u) && !(0x2500...0x259F).contains(u.value)
+        })).lowercased()
+    }
+
+    /// 글 끝이 메시지의 앞부분과 같으면(메아리가 오는 중) 그만큼 뺀다. 단 그 앞부분에 목표·출력 문구(keys)가 들어 있을 때만.
+    /// 그렇지 않으면 반쪽 메아리가 판정을 속일 수 없고, 우연히 끝 몇 글자가 같은 진짜 출력("all do|ne" 와 "ne|xt")을 자르게 된다.
+    static func droppingEchoPrefix(_ text: String, of message: String, keys: [String]) -> String {
+        var n = min(text.count, message.count - 1)
+        while n > 0 {
+            let head = message.prefix(n)
+            if text.hasSuffix(head) {
+                // 가장 긴 일치에 열쇠가 없으면 더 짧은 일치에도 없다.
+                return keys.contains(where: { head.contains($0) }) ? String(text.dropLast(n)) : text
+            }
+            n -= 1
+        }
+        return text
     }
 }
 

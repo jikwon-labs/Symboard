@@ -48,8 +48,9 @@ final class AgentJob {
         let p = Process()
         let shell = ProcessEnvironment.userShell
         p.executableURL = URL(fileURLWithPath: shell)
-        let cmd = Self.commandLine(options).map(Self.quote).joined(separator: " ")
-        p.arguments = ["-lc", "exec " + cmd]
+        // 인자를 한 줄 글로 이어 붙이지 않고 그대로 넘긴다. 예전에는 POSIX 식 따옴표로 이어 붙여,
+        // fish 셸에서는 diff 안의 \' 같은 글자로 따옴표가 풀려 명령이 끼어들 수 있었다.
+        p.arguments = ["-lc", LaunchPlanner.execLine(shell: shell)] + Self.commandLine(options)
         p.currentDirectoryURL = URL(fileURLWithPath: options.cwd)
         p.environment = ProcessEnvironment.base()
         let out = Pipe(), err = Pipe()
@@ -60,18 +61,40 @@ final class AgentJob {
         // CPU 코어를 차지하고 메인 큐를 메웠다(작업 객체가 사라진 뒤에도).
         out.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil; return }
+            if d.isEmpty {
+                h.readabilityHandler = nil
+                DispatchQueue.main.async { self?.outputEnded() }
+                return
+            }
             DispatchQueue.main.async { self?.consume(d) }
         }
         // stderr 는 쓰지 않지만 읽어서 버린다. 읽지 않으면 64KB 가 찼을 때 자식이 쓰기에서 멈춘다.
         err.fileHandleForReading.readabilityHandler = { h in
             if h.availableData.isEmpty { h.readabilityHandler = nil }
         }
+        // 종료 알림과 마지막 출력은 따로 메인 큐에 온다. 종료가 먼저 오면 마지막 출력(codex 는 답이 통째로 마지막에 온다)을
+        // 받기 전에 끝냈다. 출력 끝(EOF)까지 받은 뒤에 끝낸다. 손자 프로세스가 파이프를 쥐고 있으면 2초 뒤 그냥 끝낸다.
         p.terminationHandler = { [weak self] proc in
             let code = proc.terminationStatus
-            DispatchQueue.main.async { self?.finish(ok: code == 0) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.exitCode = code
+                if self.outEnded { self.finish(ok: code == 0) } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.finish(ok: code == 0) }
+                }
+            }
         }
         do { try p.run(); process = p } catch { finish(ok: false) }
+    }
+
+    private var exitCode: Int32?
+    private var outEnded = false
+
+    private func outputEnded() {
+        outEnded = true
+        // 줄바꿈 없이 끝난 마지막 줄도 읽는다.
+        if !buffer.isEmpty { consume(Data([0x0A])) }
+        if let code = exitCode { finish(ok: code == 0) }
     }
 
     func cancel() {
@@ -109,5 +132,4 @@ final class AgentJob {
         onDone?(output, ok && !output.isEmpty)
     }
 
-    static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 }

@@ -143,12 +143,16 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         let cwd = FileManager.default.fileExists(atPath: plan.cwd) ? plan.cwd : NSHomeDirectory()
         let term = view.getTerminal()
         running = true
+        // 멈춘(Pause) 채 다시 시작한 콘솔도 새 프로세스는 돌고 있다.
+        paused = false
         link.start(AgentdSpawn(executable: wrapped.executable, args: wrapped.args, env: envList, cwd: cwd,
                                cols: term.cols, rows: term.rows))
     }
 
     func terminate() {
-        guard running else { return }
+        // 이미 끝난 콘솔도 agentd 에 기록이 남아 있으면 버리게 한다. 남아 있으면 agentd 가 혼자 꺼지지도,
+        // 새 빌드로 갈아타지도 못했다(맡은 콘솔이 0 이어야 한다).
+        guard running else { link.forget(); return }
         running = false
         link.terminate()
     }

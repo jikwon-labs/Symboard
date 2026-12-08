@@ -178,11 +178,14 @@ final class NodeView: NSView {
 
     /// 자리로 미끄러지는 중이면 모델 맞추기가 frame 을 건드리지 않는다.
     var slidingUntil: Date?
+    /// 사람이 끌거나 크기를 바꾸는 중. 그동안 다른 노드가 생기거나 지워져 모델 맞추기가 와도 frame 을 옛 자리로 되돌리지 않는다.
+    /// 예전에는 끄는 중에 에이전트가 콘솔을 띄우면 끌던 노드가 원래 자리로 튀고, 그대로 놓으면 옮긴 것이 사라졌다.
+    var userMoving = false
 
     func syncFromModel() {
         guard let node = model.node(nodeID) else { return }
         let target = foldedRect(CanvasGeometry.viewRect(node.frame))
-        if frame != target, (slidingUntil.map { Date() > $0 } ?? true) { frame = target }
+        if frame != target, !userMoving, (slidingUntil.map { Date() > $0 } ?? true) { frame = target }
         if header.titleLabel.stringValue != node.displayTitle { header.titleLabel.stringValue = node.displayTitle; header.needsLayout = true }
         header.roleLabel.stringValue = node.role ?? ""
         if let spec = node.terminal {
@@ -374,9 +377,16 @@ final class NodeView: NSView {
     }
 
     func beginInteraction() {
+        // 같은 마우스 누름이 창 감시와 머리 줄·크기 손잡이 mouseDown 에서 두 번 들어온다. 한 번만 처리한다.
+        // 두 번 처리하면 오케스트레이터 Connect 중에 연결이 켜졌다 바로 꺼졌다(toggleWire 두 번).
+        if let e = NSApp.currentEvent, e.type == .leftMouseDown || e.type == .rightMouseDown {
+            if e.timestamp == lastInteractionStamp { return }
+            lastInteractionStamp = e.timestamp
+        }
         canvas?.stopRipple(nodeID)
         canvas?.select(nodeID)
     }
+    private var lastInteractionStamp: TimeInterval = -1
 
     /// 끌어서 옮긴다. 옆 노드와 줄이 맞으면 그 줄에 붙고 점선이 보인다. Cmd 를 누르고 있으면 붙지 않는다.
     func moveSnapping(to origin: NSPoint, event: NSEvent) {
@@ -602,6 +612,7 @@ final class NodeHeaderView: NSView {
             return
         }
         dragStart = (nv.superview!.convert(event.locationInWindow, from: nil), nv.frame.origin)
+        nv.userMoving = true
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -612,6 +623,7 @@ final class NodeHeaderView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        nodeView?.userMoving = false
         if dragStart != nil { nodeView?.commitFrame() }
         nodeView?.canvas?.clearGuides()
         dragStart = nil
@@ -712,6 +724,7 @@ final class MoveShieldView: NSView {
         }
         moved = false
         dragStart = (sv.convert(event.locationInWindow, from: nil), nv.frame.origin)
+        nv.userMoving = true
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -723,6 +736,7 @@ final class MoveShieldView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        nodeView?.userMoving = false
         if dragStart != nil && moved { nodeView?.commitFrame() }
         nodeView?.canvas?.clearGuides()
         dragStart = nil
@@ -751,17 +765,21 @@ final class ResizeHandleView: NSView {
         guard let nv = nodeView, let sv = nv.superview else { return }
         nv.beginInteraction()
         start = (sv.convert(event.locationInWindow, from: nil), nv.frame.size)
+        nv.userMoving = true
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let nv = nodeView, let (p0, s0) = start, let sv = nv.superview else { return }
         let p = sv.convert(event.locationInWindow, from: nil)
-        nv.setFrameSize(NSSize(width: max(NodeView.minSize.width, round(s0.width + p.x - p0.x)),
-                               height: max(NodeView.minSize.height, round(s0.height + p.y - p0.y))))
+        // 머리 줄이 없는 노드(글·스티커·이미지·도형)는 작게 둘 수 있다. 160×90 을 걸면 240×60 화살표를 늘리자마자 높이가 튀었다.
+        let minSize = nv.headerless ? CGSize(width: 24, height: 16) : NodeView.minSize
+        nv.setFrameSize(NSSize(width: max(minSize.width, round(s0.width + p.x - p0.x)),
+                               height: max(minSize.height, round(s0.height + p.y - p0.y))))
         nv.canvas?.layoutGroups()
     }
 
     override func mouseUp(with event: NSEvent) {
+        nodeView?.userMoving = false
         if start != nil { nodeView?.commitFrame() }
         start = nil
     }
@@ -803,14 +821,15 @@ final class ClosureMenuItem: NSMenuItem {
 enum Prompt {
     static func text(title: String, message: String = "", value: String = "", placeholder: String = "") -> String? {
         let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
+        // 부르는 쪽이 이미 옮긴 글이어도 L() 은 표에 없는 글을 그대로 돌려준다.
+        alert.messageText = L(title)
+        alert.informativeText = message.isEmpty ? "" : L(message)
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
         field.stringValue = value
         field.placeholderString = placeholder
         alert.accessoryView = field
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L("OK"))
+        alert.addButton(withTitle: L("Cancel"))
         guard run(alert, focus: field) == .alertFirstButtonReturn else { return nil }
         return field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -830,8 +849,9 @@ enum Prompt {
 
     static func multiline(title: String, message: String = "", value: String = "") -> String? {
         let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
+        // 부르는 쪽이 이미 옮긴 글이어도 L() 은 표에 없는 글을 그대로 돌려준다.
+        alert.messageText = L(title)
+        alert.informativeText = message.isEmpty ? "" : L(message)
         let scroll = NSTextView.scrollableTextView()
         scroll.frame = NSRect(x: 0, y: 0, width: 420, height: 180)
         let tv = scroll.documentView as! NSTextView
@@ -839,8 +859,8 @@ enum Prompt {
         tv.font = .systemFont(ofSize: 13)
         tv.isRichText = false
         alert.accessoryView = scroll
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: L("OK"))
+        alert.addButton(withTitle: L("Cancel"))
         // 여러 줄 칸은 Enter 가 줄바꿈이라 Cmd+Enter 로 저장한다.
         alert.buttons[0].keyEquivalentModifierMask = .command
         guard run(alert, focus: tv) == .alertFirstButtonReturn else { return nil }
@@ -900,8 +920,13 @@ final class WirePortView: NSView {
         guard let nv = nodeView, let canvas = nv.canvas, let c = canvas.controller else { return }
         let p = canvas.convert(event.locationInWindow, from: nil)
         // 콘솔 노드가 그룹 틀 안에 있으므로 콘솔을 먼저 본다. 그룹 머리·여백에 놓으면 그룹 전체.
-        if let (id, v) = canvas.nodeViews.first(where: { $0.value.frame.contains(p) && $0.key != nv.nodeID }),
-           nv.model.node(id)?.kind == .terminal, v.isHidden == false {
+        // 보이는 콘솔 중 맨 위(subviews 순서)를 고른다. 예전에는 사전 순서로 아무거나 하나 집은 뒤에 종류를 봐서,
+        // 콘솔이 스티커·숨은 콘솔과 겹치면 놓친 것으로 나오거나 그룹이 대신 연결됐다.
+        let hit = canvas.subviews.reversed().compactMap { $0 as? NodeView }.first {
+            $0.nodeID != nv.nodeID && !$0.isHidden && $0.frame.contains(p) && nv.model.node($0.nodeID)?.kind == .terminal
+        }
+        if let v = hit {
+            let id = v.nodeID
             c.toggleWire(nv.nodeID, to: id)
             c.chrome.flash(Self.message(c, orch: nv.nodeID, target: id, name: nv.model.node(id)?.title ?? "console"))
         } else if let (id, _) = canvas.groupViews.first(where: { $0.value.frame.contains(p) }) {

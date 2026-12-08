@@ -291,8 +291,10 @@ public struct MCPStdioServer: Sendable {
 
 /// 앱 소켓과 주고받는 한 줄 JSON. 요청 {"caller","tool","args"}, 응답 {"text","isError"}.
 public enum BoardBridge {
+    /// 앱이 한 요청에 답을 미루는 가장 긴 시간(한도 초과 확인 창 등). 받는 쪽은 이보다 오래 기다려야 늦은 답을 놓치지 않는다.
+    public static let replyTimeout: TimeInterval = 120
     /// 소켓에 요청 한 줄을 보내고 응답 한 줄을 받는다.
-    public static func request(socketPath: String, caller: String, tool: String, args: [String: Any], timeout: TimeInterval = 60) -> (text: String, isError: Bool) {
+    public static func request(socketPath: String, caller: String, tool: String, args: [String: Any], timeout: TimeInterval = BoardBridge.replyTimeout + 30) -> (text: String, isError: Bool) {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return ("Symboard is not reachable (socket)", true) }
         defer { close(fd) }

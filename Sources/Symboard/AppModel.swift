@@ -163,11 +163,31 @@ final class AppModel: ObservableObject {
         NotificationCenter.default.post(name: .workspacesChanged, object: nil)
     }
 
+    /// 보드에 놓거나 붙인 그림을 상태 폴더 images/ 로 복사한다. 원본 경로를 그대로 적으면 내려받기 폴더를 비우거나
+    /// 파일을 옮겼을 때 보드의 그림이 깨졌다. 이미 images/ 안이면 그대로, 복사가 안 되면 원본 경로.
+    func importImage(_ url: URL) -> URL {
+        let fm = FileManager.default
+        let dir = store.directory.appendingPathComponent("images", isDirectory: true)
+        if url.standardizedFileURL.path.hasPrefix(dir.standardizedFileURL.path + "/") { return url }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let copy = dir.appendingPathComponent("dropped-\(UUID().uuidString.prefix(8))-\(url.lastPathComponent)")
+        return (try? fm.copyItem(at: url, to: copy)) != nil ? copy : url
+    }
+
+    /// 보드에 처음 놓는 그림 크기. 너비만 줄이면 세로로 긴 그림(스크린샷 등)이 수천 pt 높이로 놓였다.
+    static func imageFrameSize(_ size: CGSize, limit: CGFloat = 520) -> CGSize {
+        let scale = min(1, limit / max(size.width, 1), limit / max(size.height, 1))
+        return CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
+    }
+
     func removeWorkspace(_ id: UUID) {
         guard state.workspaces.count > 1, let ws = workspace(id) else { return }
         for node in ws.nodes { sessions.terminate(node.id) }
         state.workspaces.removeAll { $0.id == id }
-        if state.selectedWorkspaceID == id { state.selectedWorkspaceID = state.workspaces.first?.id }
+        // 같은 프로젝트의 작업공간으로 간다. 예전에는 목록 맨 앞(다른 프로젝트일 수 있다)으로 넘어갔다.
+        if state.selectedWorkspaceID == id {
+            state.selectedWorkspaceID = (state.workspaces.first { $0.projectPath == ws.projectPath } ?? state.workspaces.first)?.id
+        }
         scheduleSave()
         NotificationCenter.default.post(name: .workspacesChanged, object: nil)
     }

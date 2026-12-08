@@ -120,8 +120,9 @@ public struct ShareBoard: Codable, Equatable, Sendable {
                 Column(title: col.displayTitle(in: lang),
                        cards: col.allCards.map { Card(title: $0.title, done: $0.done, priority: $0.priority, due: $0.due) })
             }
-            // 이미지 노드의 text 는 이 맥의 파일 경로라 보내지 않는다(그림은 따로 받는다).
-            let text = n.kind == .image ? nil : n.text
+            // 글이 화면 내용인 노드(스티커·글·도형)만 보낸다. 이미지·파일·문서·메모리·git 노드의 text 는
+            // 이 맥의 경로(/Users/…)라 보기 링크를 가진 사람에게 나가면 안 된다(14차).
+            let text = [.sticky, .text, .shape].contains(n.kind) ? n.text : nil
             return Node(id: n.id.uuidString, kind: n.kind.rawValue, x: n.frame.x, y: n.frame.y, w: n.frame.w, h: n.frame.h,
                         title: n.displayTitle(in: lang), role: n.role, text: text, colorHex: n.colorHex, style: n.style,
                         checklist: n.checklist, kanban: columns, events: n.events, shape: n.shape, url: url,

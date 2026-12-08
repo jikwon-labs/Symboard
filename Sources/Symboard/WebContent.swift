@@ -453,7 +453,8 @@ final class WebContent: NSObject, NodeContent, WKNavigationDelegate, WKUIDelegat
         let scheme = url.scheme?.lowercased() ?? ""
         if !Self.inPageSchemes.contains(scheme) {
             // 사람이 누른 링크만 넘긴다. 페이지가 스스로 앱 주소로 보내는 것(자동 이동)은 막기만 한다.
-            if navigationAction.navigationType == .linkActivated { NSWorkspace.shared.open(url) }
+            // linkActivated 는 페이지 스크립트의 a.click() 으로도 온다. 방금(1초 안) 사람이 누르거나 친 것이 있을 때만 연다.
+            if navigationAction.navigationType == .linkActivated, Self.recentUserInput { NSWorkspace.shared.open(url) }
             decisionHandler(.cancel)
             return
         }
@@ -465,6 +466,13 @@ final class WebContent: NSObject, NodeContent, WKNavigationDelegate, WKUIDelegat
             return
         }
         decisionHandler(.allow)
+    }
+
+    /// 마지막으로 앱이 받은 이벤트가 1초 안의 클릭·키 입력인지.
+    static var recentUserInput: Bool {
+        guard let e = NSApp.currentEvent,
+              [.leftMouseDown, .leftMouseUp, .otherMouseDown, .otherMouseUp, .keyDown, .keyUp].contains(e.type) else { return false }
+        return ProcessInfo.processInfo.systemUptime - e.timestamp < 1.0
     }
 
     /// 웹뷰 안에서 여는 주소 종류. 그 밖은 맥 기본 앱으로 넘긴다.
@@ -494,7 +502,15 @@ final class WebContent: NSObject, NodeContent, WKNavigationDelegate, WKUIDelegat
 
     private func showError(_ error: Error, in w: WKWebView) {
         updateNav()
-        let html = "<body style='font:13px -apple-system;color:#8F8882;background:#121110;padding:24px'>Could not load <b style='color:#ECE7E2'>\(state.address)</b><br><br>\(error.localizedDescription)</body>"
+        // 새 주소로 가면서 앞의 불러오기가 취소된 것(-999), 정책으로 막은 것(내려받기·새 창, WebKit 102)은 오류가 아니다.
+        // 예전에는 여기서 오류 화면을 띄웠고, 그 loadHTMLString 이 막 시작한 새 불러오기까지 취소했다.
+        let e = error as NSError
+        if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
+        if e.domain == "WebKitErrorDomain" && e.code == 102 { return }
+        func esc(_ s: String) -> String {
+            s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        }
+        let html = "<body style='font:13px -apple-system;color:#8F8882;background:#121110;padding:24px'>Could not load <b style='color:#ECE7E2'>\(esc(state.address))</b><br><br>\(esc(error.localizedDescription))</body>"
         w.loadHTMLString(html, baseURL: nil)
     }
 
@@ -520,7 +536,9 @@ final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
 
 struct WebTileBar: View {
     @ObservedObject var state: WebTileState
-    let web: WebContent
+    /// 약하게 든다. 강하게 들면 WebContent → chromeHost → 이 뷰 → WebContent 로 돌아, 지운 웹 타일이 메모리에 남고
+    /// 페이지(동영상 소리·타이머)가 계속 돌았다.
+    weak var web: WebContent?
     @State private var editing = ""
 
     var body: some View {
@@ -531,16 +549,16 @@ struct WebTileBar: View {
                         Image(systemName: "globe").font(.system(size: 9))
                         Text(tabTitle(i)).font(.system(size: 11)).lineLimit(1)
                         if state.tabs.count > 1 {
-                            Button { web.closeTab(i) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }.buttonStyle(.plainHit).tip(L("Close tab"))
+                            Button { web?.closeTab(i) } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }.buttonStyle(.plainHit).tip(L("Close tab"))
                         }
                     }
                     .foregroundStyle(i == state.active ? Color.symText : Color.symDim)
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .frame(maxWidth: 170)
                     .background(RoundedRectangle(cornerRadius: 7).fill(i == state.active ? Color.symRaised : Color.clear))
-                    .onTapGesture { web.select(i) }
+                    .onTapGesture { web?.select(i) }
                 }
-                Button { web.newTab() } label: { Image(systemName: "plus").font(.system(size: 10)) }.buttonStyle(.plainHit).foregroundStyle(Color.symDim).tip(L("New tab"))
+                Button { web?.newTab() } label: { Image(systemName: "plus").font(.system(size: 10)) }.buttonStyle(.plainHit).foregroundStyle(Color.symDim).tip(L("New tab"))
                 Spacer()
                 if let d = DevicePreset.find(state.device) {
                     Text("\(d.name)  " + String(Int(d.width)) + " × " + String(Int(d.height))).font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -550,30 +568,30 @@ struct WebTileBar: View {
                 }
             }
             HStack(spacing: 8) {
-                Button(action: web.back) { Image(systemName: "chevron.left") }.disabled(!state.canBack).tip(L("Back"))
-                Button(action: web.forward) { Image(systemName: "chevron.right") }.disabled(!state.canForward).tip(L("Forward"))
-                Button(action: web.reload) { Image(systemName: state.loading ? "xmark" : "arrow.clockwise") }.tip(state.loading ? "Stop" : "Reload")
+                Button(action: { web?.back() }) { Image(systemName: "chevron.left") }.disabled(!state.canBack).tip(L("Back"))
+                Button(action: { web?.forward() }) { Image(systemName: "chevron.right") }.disabled(!state.canForward).tip(L("Forward"))
+                Button(action: { web?.reload() }) { Image(systemName: state.loading ? "xmark" : "arrow.clockwise") }.tip(state.loading ? "Stop" : "Reload")
                 HStack(spacing: 6) {
                     Image(systemName: "globe").font(.system(size: 10)).foregroundStyle(Color.symDim)
                     TextField("", text: $state.address, prompt: Text(L("Address or :port")).foregroundColor(Color.symDim))
                         .textFieldStyle(.plain).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.symText)
                         .autoFocus(state.address.isEmpty)
-                        .onSubmit { web.navigate(state.address) }
+                        .onSubmit { web?.navigate(state.address) }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Color.symRaised))
                 Menu {
-                    Button(L("Fit to tile")) { web.setDevice(nil) }
+                    Button(L("Fit to tile")) { web?.setDevice(nil) }
                     ForEach(["Monitor", "Phone", "Tablet"], id: \.self) { g in
                         Section(g) {
                             ForEach(DevicePreset.all.filter { $0.group == g }) { d in
-                                Button(d.name + "  " + String(Int(d.width)) + " × " + String(Int(d.height))) { web.setDevice(d.id) }
+                                Button(d.name + "  " + String(Int(d.width)) + " × " + String(Int(d.height))) { web?.setDevice(d.id) }
                             }
                         }
                     }
                 } label: { Image(systemName: "display") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22).hint(L("Display size"))
-                Button(action: web.openInspector) { Image(systemName: "ladybug") }.tip(L("Open inspector tile"))
+                Button(action: { web?.openInspector() }) { Image(systemName: "ladybug") }.tip(L("Open inspector tile"))
             }
             .buttonStyle(.plainHit)
             .foregroundStyle(Color.symText.opacity(0.85))
