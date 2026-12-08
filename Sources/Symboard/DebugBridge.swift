@@ -9,6 +9,8 @@ final class DebugBridge {
     unowned let controller: MainWindowController
     let dir: URL
     private var timer: Timer?
+    /// benchHide 로 숨기기 전의 숨김 상태(되돌릴 때 쓴다).
+    private var benchSaved: [ObjectIdentifier: (view: NSView, hidden: Bool)] = [:]
 
     init(controller: MainWindowController, home: URL) {
         self.controller = controller
@@ -297,9 +299,35 @@ final class DebugBridge {
             // 커서 거르기(성능 점검 2차): 실제로 건 횟수와 건너뛴 횟수. reset 이면 0 으로.
             log.append("cursor applied=\(CursorThrottle.applied) skipped=\(CursorThrottle.skipped)")
             if cmd["reset"] as? Bool ?? false { CursorThrottle.applied = 0; CursorThrottle.skipped = 0 }
+        case "benchHide":
+            // 시험용(성능 점검 7차): 노드를 종류별로 숨겨 확대·축소 비용이 어디서 오는지 잰다.
+            // kinds: 노드 종류(비우면 전부). part: node·header·content. others: 노드가 아닌 캔버스 층(선·그룹 틀·펜)도.
+            // on=false 면 숨긴 것을 모두 원래대로 되돌린다.
+            guard let canvas = controller.currentCanvas else { break }
+            if !(cmd["on"] as? Bool ?? true) {
+                for e in benchSaved.values { e.view.isHidden = e.hidden }
+                log.append("benchHide restored \(benchSaved.count)")
+                benchSaved = [:]
+                break
+            }
+            let kinds = Set(cmd["kinds"] as? [String] ?? [])
+            let part = cmd["part"] as? String ?? "node"
+            func hide(_ v: NSView) {
+                if benchSaved[ObjectIdentifier(v)] == nil { benchSaved[ObjectIdentifier(v)] = (v, v.isHidden) }
+                v.isHidden = true
+            }
+            var n = 0
+            for (id, v) in canvas.nodeViews {
+                guard let k = model.node(id)?.kind.rawValue, kinds.isEmpty || kinds.contains(k) else { continue }
+                hide(part == "header" ? v.header : (part == "content" ? v.content.view : v))
+                n += 1
+            }
+            if cmd["others"] as? Bool ?? false { for s in canvas.subviews where !(s is NodeView) { hide(s) } }
+            log.append("benchHide \(n)")
         case "zoomInfo":
             let fr = controller.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
-            log.append("mag=\(controller.scrollView.magnification) center=\(controller.scrollView.visibleCenter) firstResponder=\(fr)")
+            let sv = controller.scrollView
+            log.append("mag=\(sv.magnification) center=\(sv.visibleCenter) firstResponder=\(fr) masks=\(sv.layer?.masksToBounds ?? false),\(sv.contentView.layer?.masksToBounds ?? false)")
         case "theme":
             // set: system·dark·light 이면 그 모드로 바꾼다(전환 페이드 시험용, 설정에는 저장하지 않는다).
             if let m = (cmd["set"] as? String).flatMap(AppearanceMode.init(rawValue:)) { Theme.apply(m) }
@@ -324,6 +352,15 @@ final class DebugBridge {
             delay = cmd["seconds"] as? Double ?? 1
         case "zoom":
             controller.scrollView.center(on: Point(x: cmd["x"] as? Double ?? 0, y: cmd["y"] as? Double ?? 0), zoom: cmd["zoom"] as? Double ?? 1)
+        case "liveZoom":
+            // 손가락 확대·축소와 같은 길(성능 점검 7차). 화면 가운데를 기준으로 보이는 배율만 바꾼다. commit: 바로 진짜 배율로 맞춘다.
+            let sv = controller.scrollView
+            if cmd["zoom"] == nil && cmd["commit"] == nil { break }
+            if cmd["commit"] as? Bool ?? false { sv.commitLiveZoom() }
+            else { sv.liveZoom(to: cmd["zoom"] as? Double ?? 1, at: NSPoint(x: sv.bounds.midX, y: sv.bounds.midY)) }
+        case "removeWorkspace":
+            // 시험용 작업공간 정리. name 이 같은 작업공간을 지운다(콘솔은 멈춘다).
+            for ws in model.state.workspaces where ws.name == (cmd["name"] as? String ?? "") { model.removeWorkspace(ws.id) }
         case "fit":
             controller.zoomToFit(nil)
         case "selectWorkspace":

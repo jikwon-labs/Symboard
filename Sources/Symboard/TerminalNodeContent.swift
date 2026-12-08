@@ -178,9 +178,13 @@ final class TerminalContainerView: NSView {
     var isFrozen: Bool { (terminal as? SymTerminalView)?.drawingSuspended ?? false }
     var hasSnapshot: Bool { freezeView != nil }
     /// 사진을 찍은 뒤 출력이 왔거나 터미널 크기가 바뀌었다.
+    /// 출력 때문에 다시 찍는 것은 한 터미널에 1초에 한 번까지다. 쉬지 않고 출력하는 콘솔이 20개면 매 프레임 낡은 사진이 생겨
+    /// 10% 에 가만히 두어도 메인 스레드가 93% 바빴다(성능 점검 7차, 노드 260개 과부하).
     var isSnapshotStale: Bool {
         guard let t = terminal as? SymTerminalView, let snap = freezeView else { return false }
-        return t.outputCount != snapshotOutput || snap.frame != t.frame
+        if snap.frame != t.frame || snapshotOutput < 0 { return true }
+        return t.outputCount != snapshotOutput
+            && ProcessInfo.processInfo.systemUptime - capturedAt >= TerminalFreeze.recaptureInterval
     }
 
     /// 사진을 (새로) 찍어 덮고 그리기를 멈춘다. scale: 한 점(pt)당 픽셀, nil 이면 화면 배율(레티나 2).
@@ -192,6 +196,7 @@ final class TerminalContainerView: NSView {
 
     /// 다음 확인 때 사진을 새로 찍게 한다(화면 모드가 바뀌어 색이 달라졌을 때).
     func invalidateSnapshot() { snapshotOutput = -1 }
+    private var capturedAt: TimeInterval = 0
 
     /// 사진 없이 그리기만 멈춘다(화면 밖).
     func suspend() {
@@ -222,14 +227,21 @@ final class TerminalContainerView: NSView {
         } else {
             rep = t.bitmapImageRepForCachingDisplay(in: t.bounds)
         }
-        guard let rep else { return }
-        t.cacheDisplay(in: t.bounds, to: rep)
+        guard let rep, let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        // cacheDisplay 는 찍을 때마다 층 나무를 새로 만들어 한 장에 약 85ms 가 들었다. 터미널 그리기만 바로 부른다(성능 점검 7차).
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        t.nativeBackgroundColor.setFill()
+        t.bounds.fill()
+        t.draw(t.bounds)
+        NSGraphicsContext.restoreGraphicsState()
         let snap = freezeView ?? SnapshotView(frame: t.frame)
         snap.frame = t.frame
         snap.image = rep.cgImage
         if snap.superview == nil { addSubview(snap, positioned: .above, relativeTo: t) }
         freezeView = snap
         snapshotOutput = t.outputCount
+        capturedAt = ProcessInfo.processInfo.systemUptime
     }
 
     @objc private func scrollToBottom() {

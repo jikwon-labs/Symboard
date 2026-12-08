@@ -132,12 +132,12 @@ final class NodeView: NSView {
         resizeHandle.nodeView = self
         for (b, sel) in [(header.closeButton, #selector(closeClicked)), (header.menuButton, #selector(menuClicked(_:))),
                          (header.chevron, #selector(menuClicked(_:))), (header.restartButton, #selector(restartClicked)),
-                         (header.duplicateButton, #selector(duplicateClicked)), (header.clearButton, #selector(clearClicked))] as [(NSControl, Selector)] {
+                         (header.duplicateButton, #selector(duplicateClicked)), (header.clearButton, #selector(clearClicked))] as [(IconButton, Selector)] {
             b.target = self
             b.action = sel
         }
         header.isTerminal = node.kind == .terminal
-        header.kindIcon.image = NSImage(systemSymbolName: LayersList.symbol(node.kind), accessibilityDescription: nil)?.baked()
+        header.kindIcon.symbol = LayersList.symbol(node.kind)
         updateBorder()
         layoutParts()
         syncFromModel()
@@ -262,7 +262,7 @@ final class NodeView: NSView {
         model.removeNode(nodeID)
     }
 
-    @objc private func menuClicked(_ sender: NSButton) {
+    @objc private func menuClicked(_ sender: NSView) {
         let menu = NSMenu()
         for item in content.menuItems() { menu.addItem(item) }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
@@ -425,9 +425,9 @@ final class NodeView: NSView {
 final class NodeHeaderView: NSView {
     weak var nodeView: NodeView?
     let glyph = GlyphView()
-    let chevron = NSButton()
-    let titleLabel = NSTextField(labelWithString: "")
-    let roleLabel = NSTextField(labelWithString: "")
+    let chevron = IconButton(symbol: "chevron.down", pointSize: 8)
+    let titleLabel = HeaderLabel(labelWithString: "")
+    let roleLabel = HeaderLabel(labelWithString: "")
     let statusDot = NSView()
     let statusPill = PillLabel()
     let permBadge = PillLabel()
@@ -437,17 +437,25 @@ final class NodeHeaderView: NSView {
     /// lead 콘솔이 연 하위 콘솔 요약(17차): "1 WORKING · 2 DONE · 3 ARCHIVED".
     let childrenPill = PillLabel()
     /// 이 콘솔 아래에서 끝나고 쉬는 콘솔을 한꺼번에 지우는 단추. 지울 콘솔이 있을 때만 보인다.
-    let clearButton = NSButton()
-    let restartButton = NSButton()
-    let duplicateButton = NSButton()
-    let closeButton = NSButton()
-    let menuButton = NSButton()
-    let kindIcon = NSImageView()
+    let clearButton = IconButton(symbol: "xmark.bin")
+    let restartButton = IconButton(symbol: "arrow.clockwise")
+    let duplicateButton = IconButton(symbol: "plus.square.on.square")
+    let closeButton = IconButton(symbol: "xmark")
+    let menuButton = IconButton(symbol: "ellipsis")
+    let kindIcon: IconButton = { let b = IconButton(pointSize: 12); b.weight = .regular; return b }()
     var isTerminal = false { didSet { applyKind() } }
     private var dragStart: (NSPoint, NSPoint)?
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = Theme.surface.cgColor }
+    }
+
+    /// 만들 때 칠한 바탕색은 그때의 현재 모양(NSAppearance.current)을 따른다. 창에 붙을 때 자기 모양으로 다시 칠한다.
+    /// 다른 뷰가 그리는 도중에 노드가 만들어지면 어두운 모드에서도 머리 줄이 흰색으로 남았다.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = Theme.surface.cgColor }
     }
 
@@ -472,13 +480,8 @@ final class NodeHeaderView: NSView {
         clearButton.isHidden = true
         permBadge.set(text: "AUTO", color: Theme.accent, filled: true)
         kindIcon.contentTintColor = Theme.textDim
-        for (b, sym, tip) in [(closeButton, "xmark", "Close"), (menuButton, "ellipsis", "More"),
-                              (restartButton, "arrow.clockwise", "Restart"), (duplicateButton, "plus.square.on.square", "Duplicate"),
-                              (chevron, "chevron.down", "Menu"), (clearButton, "xmark.bin", "Remove Finished Consoles")] {
-            b.bezelStyle = .inline
-            b.isBordered = false
-            b.image = NSImage(systemSymbolName: sym, accessibilityDescription: tip)?
-                .withSymbolConfiguration(.init(pointSize: b === chevron ? 8 : 11, weight: .semibold))?.baked()
+        for (b, tip) in [(closeButton, "Close"), (menuButton, "More"), (restartButton, "Restart"), (duplicateButton, "Duplicate"),
+                         (chevron, "Menu"), (clearButton, "Remove Finished Consoles")] {
             b.contentTintColor = Theme.textDim
             b.toolTip = tip
         }

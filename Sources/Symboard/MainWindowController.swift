@@ -454,6 +454,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
             for c in self.canvases.values where c !== self.currentCanvas { c.setTerminalsFrozen(false) }
             self.scheduleFreezePass()
         }
+        scrollView.onLiveZoom = { [weak self] z in
+            guard let self else { return }
+            self.chrome.zoomPercent = Int((z * 100).rounded())
+            // 그림만 키우고 줄이는 동안도 움직이는 중으로 친다. 터미널 사진 찍기는 멎은 뒤에 한다.
+            self.moveQuiet.poke(now: ProcessInfo.processInfo.systemUptime)
+        }
         scrollView.contentView.postsBoundsChangedNotifications = true
         on(NSView.boundsDidChangeNotification, object: scrollView.contentView) { c, _ in c.viewportMoved() }
     }

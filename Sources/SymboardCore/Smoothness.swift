@@ -64,6 +64,8 @@ public enum TerminalFreeze {
     public static let snapshotScale: Double = 1.0
     /// 한 번(한 프레임 간격)에 찍거나 풀어 다시 그리는 터미널 수. 한꺼번에 하면 그 프레임이 멈춘다.
     public static let batch = 4
+    /// 출력이 온 터미널의 사진을 다시 찍는 최소 간격(초).
+    public static let recaptureInterval: Double = 1.0
 
     public enum Action: Equatable, Sendable {
         /// 그대로 둔다.

@@ -45,17 +45,108 @@ final class BoardScrollView: NSScrollView {
         stopGlide()
         if event.modifierFlags.contains(.command) {
             let factor = CanvasInput.zoomFactor(deltaY: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas)
-            let p = contentView.convert(event.locationInWindow, from: nil)
-            setMagnification(max(minMagnification, min(maxMagnification, magnification * factor)), centeredAt: p)
+            liveZoom(to: liveMagnification * factor, at: convert(event.locationInWindow, from: nil))
             return
         }
+        commitLiveZoom()
         super.scrollWheel(with: event)
     }
 
+    /// 손가락 확대·축소. AppKit 기본 처리(매 단계 magnification 을 바꿈) 대신 그림만 키우고 줄였다가 손을 떼면 한 번 맞춘다.
     override func magnify(with event: NSEvent) {
         stopGlide()
-        super.magnify(with: event)
+        if event.phase == .began || live == nil { liveAnchor = convert(event.locationInWindow, from: nil) }
+        if event.magnification != 0 {
+            liveZoom(to: liveMagnification * (1 + event.magnification), at: liveAnchor ?? convert(event.locationInWindow, from: nil))
+        }
+        if event.phase == .ended || event.phase == .cancelled { commitLiveZoom() }
+    }
+
+    // MARK: 확대·축소하는 동안은 그림만 키우고 줄인다(성능 점검 7차)
+
+    /// 손으로 확대·축소하는 동안의 목표. 진짜 배율(magnification)은 그대로 두고 스크롤 뷰 층의 sublayerTransform 으로
+    /// 이미 그려진 그림만 키우고 줄인다. 배율을 바꾸면 AppKit 이 보드의 모든 노드 층을 새 배율로 다시 그려서,
+    /// 노드 260개 보드에서 한 단계에 약 450ms 가 들었다. 멎거나 손을 떼면 commitLiveZoom 이 진짜 배율을 한 번만 바꾼다.
+    private var live: (anchorDoc: NSPoint, anchor: NSPoint, zoom: CGFloat)?
+    private var liveAnchor: NSPoint?
+    /// 확대·축소 중이면 눈에 보이는 배율, 아니면 진짜 배율.
+    var liveMagnification: CGFloat { live?.zoom ?? magnification }
+    /// 눈에 보이는 배율이 바뀔 때(진짜 배율이 그대로인 동안에도) 부른다. 배율 표시용.
+    var onLiveZoom: ((CGFloat) -> Void)?
+    private var mouseMonitor: Any?
+    /// 확대·축소 전 층 자르기 설정(끝나면 되돌린다).
+    private var savedMasks: (Bool, Bool)?
+
+    /// anchor(스크롤 뷰 좌표)에 있는 점이 제자리에 머물도록 보이는 배율을 zoom 으로 바꾼다.
+    func liveZoom(to zoom: CGFloat, at anchor: NSPoint) {
+        let z = max(minMagnification, min(maxMagnification, zoom))
+        if live == nil || live!.anchor != anchor {
+            // 기준점이 바뀌면(Cmd+스크롤 중 마우스 이동) 지금 보이는 대로 새 기준을 잡는다.
+            let doc: NSPoint
+            if let l = live {
+                let s = l.zoom / magnification
+                let real = NSPoint(x: l.anchor.x + (anchor.x - l.anchor.x) / s, y: l.anchor.y + (anchor.y - l.anchor.y) / s)
+                doc = contentView.convert(real, from: self)
+            } else {
+                doc = contentView.convert(anchor, from: self)
+            }
+            live = (doc, anchor, z)
+        } else {
+            live!.zoom = z
+        }
+        applyLiveTransform()
+        onLiveZoom?(z)
         noteZoom()
+    }
+
+    private func applyLiveTransform() {
+        guard let l = live, let layer else { return }
+        let s = l.zoom / magnification
+        // 기준점의 진짜 위치(지금 배율에서)를 기준점 자리로 옮기고 s 배 한다. sublayerTransform 은 층의 anchorPoint 를 중심으로 걸린다.
+        let real = convert(l.anchorDoc, from: contentView)
+        let a = CGPoint(x: layer.bounds.minX + layer.anchorPoint.x * layer.bounds.width,
+                        y: layer.bounds.minY + layer.anchorPoint.y * layer.bounds.height)
+        var t = CATransform3DMakeTranslation(l.anchor.x - a.x, l.anchor.y - a.y, 0)
+        t = CATransform3DScale(t, s, s, 1)
+        t = CATransform3DTranslate(t, a.x - real.x, a.y - real.y, 0)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.sublayerTransform = t
+        // 키운 보드가 스크롤 뷰 밖으로 넘치지 않게 자른다. 끝나면 원래 설정으로 되돌린다.
+        if savedMasks == nil { savedMasks = (layer.masksToBounds, contentView.layer?.masksToBounds ?? false) }
+        layer.masksToBounds = true
+        contentView.layer?.masksToBounds = true
+        CATransaction.commit()
+        if mouseMonitor == nil {
+            // 확대·축소 중에 누르면 먼저 진짜 배율로 맞춘다. 그림만 바뀐 상태에서는 클릭 위치가 노드와 어긋난다.
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] e in
+                MainActor.assumeIsolated { self?.commitLiveZoom() }
+                return e
+            }
+        }
+    }
+
+    /// 그림만 바꾼 확대·축소를 진짜 배율로 맞춘다. 확대·축소 중이 아니면 아무 일도 하지 않는다.
+    func commitLiveZoom() {
+        guard let l = live else { return }
+        live = nil
+        liveAnchor = nil
+        if let m = mouseMonitor { NSEvent.removeMonitor(m); mouseMonitor = nil }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.sublayerTransform = CATransform3DIdentity
+        if let m = savedMasks {
+            layer?.masksToBounds = m.0
+            contentView.layer?.masksToBounds = m.1
+            savedMasks = nil
+        }
+        super.setMagnification(l.zoom, centeredAt: l.anchorDoc)
+        // 기준점 아래 보드 점이 손가락 아래에 오게 직접 맞춘다(보이던 그림과 같은 자리).
+        let under = contentView.convert(l.anchor, from: self)
+        let o = contentView.bounds.origin
+        contentView.scroll(to: NSPoint(x: o.x + l.anchorDoc.x - under.x, y: o.y + l.anchorDoc.y - under.y))
+        reflectScrolledClipView(contentView)
+        CATransaction.commit()
     }
 
     // MARK: 확대·축소 중 터미널 그리기 멈추기(성능 점검 2차)
@@ -70,6 +161,7 @@ final class BoardScrollView: NSScrollView {
     override var magnification: CGFloat {
         get { super.magnification }
         set {
+            commitLiveZoom()
             let old = super.magnification
             super.magnification = newValue
             if abs(super.magnification - old) > 0.0001 { noteZoom() }
@@ -77,6 +169,7 @@ final class BoardScrollView: NSScrollView {
     }
 
     override func setMagnification(_ magnification: CGFloat, centeredAt point: NSPoint) {
+        commitLiveZoom()
         let old = super.magnification
         super.setMagnification(magnification, centeredAt: point)
         if abs(super.magnification - old) > 0.0001 { noteZoom() }
@@ -98,6 +191,7 @@ final class BoardScrollView: NSScrollView {
             guard let self else { return }
             let now = ProcessInfo.processInfo.systemUptime
             if !self.zoomQuiet.isQuiet(now: now) { self.scheduleZoomEnd(after: self.zoomQuiet.remaining(now: now)); return }
+            self.commitLiveZoom()
             self.zoomEndWork = nil
             self.zooming = false
             self.onZoomActivity?(false)
@@ -120,6 +214,7 @@ final class BoardScrollView: NSScrollView {
     }
 
     func center(on p: Point, zoom: CGFloat? = nil) {
+        commitLiveZoom()
         if let zoom { magnification = max(minMagnification, min(maxMagnification, zoom)) }
         let vp = CanvasGeometry.viewPoint(p)
         let size = contentView.bounds.size
@@ -156,6 +251,7 @@ final class BoardScrollView: NSScrollView {
     }
 
     func zoom(by factor: CGFloat) {
+        commitLiveZoom()
         let r = contentView.bounds
         setMagnification(max(minMagnification, min(maxMagnification, magnification * factor)),
                          centeredAt: NSPoint(x: r.midX, y: r.midY))
