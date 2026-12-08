@@ -161,26 +161,79 @@ final class TerminalContainerView: NSView {
     /// 확대·축소하는 동안 터미널 위에 덮는 직전 화면 사진.
     private var freezeView: SnapshotView?
 
+    /// 사진을 찍을 때의 출력 묶음 수. 지금 값과 다르면 사진이 낡았다(성능 점검 6차).
+    private var snapshotOutput = -1
+
     /// on: 지금 화면을 사진으로 떠서 덮고 터미널 그리기를 멈춘다. off: 사진을 걷고 한 번 다시 그린다.
     /// 화면 밖 터미널은 사진 없이 멈추기만 한다(어차피 보이지 않는다).
     func setFrozen(_ on: Bool) {
         guard let t = terminal as? SymTerminalView else { return }
         if on {
             guard !t.drawingSuspended else { return }
-            if !t.visibleRect.isEmpty, let rep = t.bitmapImageRepForCachingDisplay(in: t.bounds) {
-                t.cacheDisplay(in: t.bounds, to: rep)
-                let snap = SnapshotView(frame: t.frame)
-                snap.image = rep.cgImage
-                addSubview(snap, positioned: .above, relativeTo: t)
-                freezeView = snap
-            }
+            if !t.visibleRect.isEmpty { capture(scale: nil) }
             t.drawingSuspended = true
         } else {
-            guard t.drawingSuspended else { return }
-            t.drawingSuspended = false
-            freezeView?.removeFromSuperview()
-            freezeView = nil
+            unfreeze()
         }
+    }
+
+    // MARK: 축소한 보드에서 사진으로 묶어 두기(성능 점검 6차)
+
+    var isFrozen: Bool { (terminal as? SymTerminalView)?.drawingSuspended ?? false }
+    var hasSnapshot: Bool { freezeView != nil }
+    /// 사진을 찍은 뒤 출력이 왔거나 터미널 크기가 바뀌었다.
+    var isSnapshotStale: Bool {
+        guard let t = terminal as? SymTerminalView, let snap = freezeView else { return false }
+        return t.outputCount != snapshotOutput || snap.frame != t.frame
+    }
+
+    /// 사진을 (새로) 찍어 덮고 그리기를 멈춘다. scale: 한 점(pt)당 픽셀, nil 이면 화면 배율(레티나 2).
+    func freeze(captureScale scale: CGFloat?) {
+        guard let t = terminal as? SymTerminalView else { return }
+        capture(scale: scale)
+        t.drawingSuspended = true
+    }
+
+    /// 다음 확인 때 사진을 새로 찍게 한다(화면 모드가 바뀌어 색이 달라졌을 때).
+    func invalidateSnapshot() { snapshotOutput = -1 }
+
+    /// 사진 없이 그리기만 멈춘다(화면 밖).
+    func suspend() {
+        (terminal as? SymTerminalView)?.drawingSuspended = true
+    }
+
+    func unfreeze() {
+        guard let t = terminal as? SymTerminalView, t.drawingSuspended else { return }
+        t.drawingSuspended = false
+        freezeView?.removeFromSuperview()
+        freezeView = nil
+    }
+
+
+    private func capture(scale: CGFloat?) {
+        guard let t = terminal as? SymTerminalView, t.bounds.width >= 1, t.bounds.height >= 1 else { return }
+        // 그리기를 멈춘 터미널은 draw 가 바로 돌아가 빈 사진이 나온다. 찍는 동안만 잠깐 풀었다가 다시 멈춘다.
+        // 풀 때 걸린 다시 그리기 요청은 다음 프레임에 멈춘 draw 가 받아 바로 끝난다.
+        let wasSuspended = t.drawingSuspended
+        if wasSuspended { t.drawingSuspended = false }
+        defer { if wasSuspended { t.drawingSuspended = true } }
+        let rep: NSBitmapImageRep?
+        if let scale {
+            rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(t.bounds.width * scale)),
+                                   pixelsHigh: Int(ceil(t.bounds.height * scale)), bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            rep?.size = t.bounds.size
+        } else {
+            rep = t.bitmapImageRepForCachingDisplay(in: t.bounds)
+        }
+        guard let rep else { return }
+        t.cacheDisplay(in: t.bounds, to: rep)
+        let snap = freezeView ?? SnapshotView(frame: t.frame)
+        snap.frame = t.frame
+        snap.image = rep.cgImage
+        if snap.superview == nil { addSubview(snap, positioned: .above, relativeTo: t) }
+        freezeView = snap
+        snapshotOutput = t.outputCount
     }
 
     @objc private func scrollToBottom() {
@@ -224,6 +277,9 @@ final class SnapshotView: NSView {
     override func updateLayer() {
         layer?.contents = image
         layer?.contentsGravity = .resize
+        // 축소하면 사진을 10분의 1 까지 줄여 보인다. 기본(linear)은 줄일 때 픽셀을 건너뛰어 움직이는 동안 글자가 지글거렸다.
+        // trilinear 는 미리 줄여 둔 사진(mipmap)에서 골라 부드럽게 줄인다(성능 점검 6차).
+        layer?.minificationFilter = .trilinear
     }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

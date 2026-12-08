@@ -41,3 +41,36 @@ import Testing
         #expect(q.poke(now: 2.0) == true)      // 멎은 뒤 다시 시작
     }
 }
+
+/// 성능 점검 6차: 축소한 보드의 터미널을 사진으로 묶어 두기.
+@Suite struct TerminalFreezeTests {
+    private func act(zoom: Double = 0.1, moving: Bool = false, near: Bool = true, focused: Bool = false,
+                     frozen: Bool = false, hasSnapshot: Bool = false, stale: Bool = false) -> TerminalFreeze.Action {
+        TerminalFreeze.action(zoom: zoom, moving: moving, near: near, focused: focused,
+                              frozen: frozen, hasSnapshot: hasSnapshot, stale: stale)
+    }
+
+    @Test func nothingHappensWhileMoving() {
+        #expect(act(moving: true) == .none)
+        #expect(act(zoom: 1, moving: true, frozen: true, hasSnapshot: true) == .none)
+    }
+
+    @Test func zoomedOutTerminalsGetSnapshots() {
+        #expect(act() == .capture)                                         // 살아 있는 터미널
+        #expect(act(frozen: true) == .capture)                             // 화면 밖에서 멈춰 사진이 없던 것
+        #expect(act(frozen: true, hasSnapshot: true, stale: true) == .capture) // 출력이 와서 사진이 낡음
+        #expect(act(frozen: true, hasSnapshot: true) == .none)
+    }
+
+    @Test func farTerminalsOnlySuspend() {
+        #expect(act(near: false) == .suspend)
+        #expect(act(near: false, frozen: true) == .none)
+    }
+
+    @Test func readableZoomOrFocusKeepsTerminalLive() {
+        #expect(act(zoom: TerminalFreeze.liveZoom, frozen: true, hasSnapshot: true) == .unfreeze)
+        #expect(act(zoom: 1) == .none)
+        #expect(act(focused: true, frozen: true, hasSnapshot: true) == .unfreeze)
+        #expect(act(focused: true) == .none)
+    }
+}

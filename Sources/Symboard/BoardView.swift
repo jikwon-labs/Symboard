@@ -300,6 +300,45 @@ final class CanvasView: NSView {
         for v in nodeViews.values { (v.content as? TerminalNodeContent)?.container.setFrozen(on) }
     }
 
+    /// 덮어 둔 터미널 사진을 모두 낡은 것으로 친다(화면 모드가 바뀌었을 때).
+    func invalidateTerminalSnapshots() {
+        for v in nodeViews.values { (v.content as? TerminalNodeContent)?.container.invalidateSnapshot() }
+    }
+
+    /// 축소 상태에 맞춰 터미널을 사진으로 묶거나 푼다(성능 점검 6차). 사진 찍기와 화면 안 터미널 풀기는 한 번에
+    /// `TerminalFreeze.batch` 개까지만 하고, 화면 가운데에 가까운 것부터 한다. 남은 일이 있으면 true.
+    @discardableResult
+    func runFreezePass(moving: Bool) -> Bool {
+        guard let sv = enclosingScrollView else { return false }
+        let zoom = Double(sv.magnification)
+        let visible = visibleRect
+        // 곧 화면에 들어올 자리까지 미리 찍어 둔다(옮기는 동안 빈 칸이 덜 보이게).
+        let near = visible.insetBy(dx: -visible.width / 2, dy: -visible.height / 2)
+        let center = NSPoint(x: visible.midX, y: visible.midY)
+        let focused = window?.firstResponder as? NSView
+        var work: [(dist: CGFloat, run: () -> Void)] = []
+        for v in nodeViews.values where !v.isHidden {
+            guard let c = (v.content as? TerminalNodeContent)?.container else { continue }
+            let isNear = v.frame.intersects(near)
+            let action = TerminalFreeze.action(zoom: zoom, moving: moving, near: isNear,
+                                               focused: focused != nil && focused === c.terminal,
+                                               frozen: c.isFrozen, hasSnapshot: c.hasSnapshot, stale: c.isSnapshotStale)
+            let dist = hypot(v.frame.midX - center.x, v.frame.midY - center.y)
+            switch action {
+            case .none: break
+            case .suspend: c.suspend()
+            case .unfreeze:
+                // 화면 밖 터미널은 풀어도 AppKit 이 그리지 않아 한꺼번에 푼다.
+                if v.frame.intersects(visible) { work.append((dist, c.unfreeze)) } else { c.unfreeze() }
+            case .capture:
+                work.append((dist, { c.freeze(captureScale: CGFloat(TerminalFreeze.snapshotScale)) }))
+            }
+        }
+        work.sort { $0.dist < $1.dist }
+        for w in work.prefix(TerminalFreeze.batch) { w.run() }
+        return work.count > TerminalFreeze.batch
+    }
+
     /// 펜 획 층을 맨 위에 두고 모델과 맞춘다.
     func syncInk() {
         if subviews.last !== inkView { addSubview(inkView, positioned: .above, relativeTo: nil) }

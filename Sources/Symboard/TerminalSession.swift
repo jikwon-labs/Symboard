@@ -22,6 +22,9 @@ final class SymTerminalView: TerminalView {
     /// 창에 놓였을 때(노드에 붙어 화면에 들어옴).
     var onMovedToWindow: (() -> Void)?
 
+    /// 받은 출력 묶음 수. 축소 상태에서 덮어 둔 사진이 낡았는지 견줄 때 쓴다(성능 점검 6차).
+    var outputCount = 0
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil { onMovedToWindow?() }
@@ -325,6 +328,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
 
     private func received(_ slice: ArraySlice<UInt8>, replay: Bool) {
         view.feed(byteArray: slice)
+        view.outputCount &+= 1
         screenDirty = true
         // 다시 붙을 때 받은 지난 출력은 "지금 일하는 중" 으로 치지 않는다.
         if !replay { tracker.noteOutput() }

@@ -50,3 +50,40 @@ public struct QuietTimer: Sendable {
     /// 조용해지기까지 남은 시간.
     public func remaining(now: TimeInterval) -> TimeInterval { max(0, quiet - (now - lastPoke)) }
 }
+
+/// 축소한 보드에서 터미널을 사진으로 묶어 둘지 정한다(성능 점검 6차).
+///
+/// 10% 배율로 화면을 옮기면 콘솔이 많을 때 한 번에 약 67ms가 더 들었고, 메인 스레드의 대부분이 읽을 수도 없는 크기의
+/// 터미널 글자를 다시 그리는 데 쓰였다. 그래서 `liveZoom` 아래에서는 터미널 위에 사진을 덮고 그리기를 멈춘 채로 둔다.
+/// 사진은 화면이 멎어 있을 때만 몇 개씩 찍는다(움직이는 동안 찍으면 그것이 다시 렉이 된다).
+/// 실제 사진 찍기·덮기는 앱이 하고, 여기서는 터미널 하나를 두고 무엇을 할지만 고른다.
+public enum TerminalFreeze {
+    /// 이 배율 아래면 터미널을 사진으로 둔다. 13pt 글자가 4pt 아래로 작아져 읽기 어려운 곳이다.
+    public static let liveZoom: Double = 0.3
+    /// 축소 상태에서 찍는 사진의 한 점(pt)당 픽셀. 레티나에서 50% 배율까지 또렷하고, 콘솔 80개를 찍어도 100MB 아래다.
+    public static let snapshotScale: Double = 1.0
+    /// 한 번(한 프레임 간격)에 찍거나 풀어 다시 그리는 터미널 수. 한꺼번에 하면 그 프레임이 멈춘다.
+    public static let batch = 4
+
+    public enum Action: Equatable, Sendable {
+        /// 그대로 둔다.
+        case none
+        /// 사진을 (새로) 찍어 덮고 그리기를 멈춘다.
+        case capture
+        /// 사진 없이 그리기만 멈춘다(화면 밖이라 보이지 않는다).
+        case suspend
+        /// 사진을 걷고 다시 그린다.
+        case unfreeze
+    }
+
+    /// - zoom: 지금 배율. moving: 화면이 움직이는 중(옮기기·확대·축소). near: 화면 안이거나 곧 들어올 자리.
+    /// - focused: 키 입력을 받는 터미널(타이핑이 바로 보여야 해서 축소 상태에서도 살려 둔다).
+    /// - frozen: 그리기를 멈춘 상태. hasSnapshot: 사진이 덮여 있다. stale: 사진을 찍은 뒤 출력이 오거나 크기가 바뀌었다.
+    public static func action(zoom: Double, moving: Bool, near: Bool, focused: Bool,
+                              frozen: Bool, hasSnapshot: Bool, stale: Bool) -> Action {
+        if moving { return .none }
+        if zoom >= liveZoom || focused { return frozen ? .unfreeze : .none }
+        if !near { return frozen ? .none : .suspend }
+        return (!frozen || !hasSnapshot || stale) ? .capture : .none
+    }
+}

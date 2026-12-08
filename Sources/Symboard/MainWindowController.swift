@@ -501,7 +501,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                     cv.effectiveAppearance.performAsCurrentDrawingAppearance { cv.layoutLinks() }
                     cv.needsDisplay = true
                     cv.subviews.forEach { $0.needsDisplay = true }
+                    cv.invalidateTerminalSnapshots()
                 }
+                self.scheduleFreezePass()
             }
         })
         observers.append(nc.addObserver(forName: .statusTick, object: nil, queue: .main) { [weak self] _ in
@@ -516,7 +518,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         // 확대·축소하는 동안 보이는 터미널에 사진을 덮고 그리기를 멈춘다(성능 점검 2차). 멎으면 모든 보드를 풀어 한 번 그린다.
         scrollView.onZoomActivity = { [weak self] on in
             guard let self else { return }
-            if on { self.currentCanvas?.setTerminalsFrozen(true) } else { for c in self.canvases.values { c.setTerminalsFrozen(false) } }
+            if on { self.currentCanvas?.setTerminalsFrozen(true); return }
+            // 멎으면 보이지 않는 보드는 바로 풀고, 보이는 보드는 배율에 맞춰 몇 개씩 풀거나 사진으로 묶어 둔다(성능 점검 6차).
+            for c in self.canvases.values where c !== self.currentCanvas { c.setTerminalsFrozen(false) }
+            self.scheduleFreezePass()
         }
         scrollView.contentView.postsBoundsChangedNotifications = true
         observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
@@ -526,7 +531,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     private var viewportWork: DispatchWorkItem?
 
+    // MARK: 축소한 보드의 터미널 사진(성능 점검 6차)
+
+    /// 화면이 마지막으로 움직인 때. 움직이는 동안에는 사진을 찍거나 터미널을 풀지 않는다.
+    private var moveQuiet = QuietTimer(quiet: 0.25)
+    private var freezeWork: DispatchWorkItem?
+
+    /// 화면이 멎으면 보이는 보드의 터미널을 배율에 맞춰 사진으로 묶거나 푼다. 일이 남으면 다음 프레임에 이어 한다.
+    private func scheduleFreezePass(after delay: TimeInterval = 0) {
+        freezeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let canvas = self.currentCanvas else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if !self.moveQuiet.isQuiet(now: now) { self.scheduleFreezePass(after: self.moveQuiet.remaining(now: now)); return }
+            self.freezeWork = nil
+            if canvas.runFreezePass(moving: false) { self.scheduleFreezePass(after: 1.0 / 60) }
+        }
+        freezeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
     private func viewportMoved() {
+        moveQuiet.poke(now: ProcessInfo.processInfo.systemUptime)
+        scheduleFreezePass(after: moveQuiet.quiet)
         let pct = Int((scrollView.magnification * 100).rounded())
         if chrome.zoomPercent != pct { chrome.zoomPercent = pct }
         // 보는 위치는 움직임이 멎은 뒤 한 번만 모델에 적는다. 예전에는 상태 틱(1초)마다 적어,
@@ -605,6 +632,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
             } else {
                 self.scrollView.center(on: vp.center, zoom: vp.zoom)
             }
+            self.scheduleFreezePass()
         }
         // 고른 노드 표시도 새 작업공간 것으로 맞춘다(예전 작업공간의 숨은 노드를 선택 패널이 계속 고치지 않게).
         if chrome.selectedNodeID != c.selectedNodeID { chrome.selectedNodeID = c.selectedNodeID }
@@ -637,6 +665,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         }
         // 접혀 있는 패널의 목록은 다시 만들지 않는다(쉬는 시간 글자가 매초 바뀌어 매번 새로 그려졌다). 열 때 채운다.
         if !panelContainer.isHidden { sidePanel.refreshStatuses() }
+        // 축소 상태에서 출력이 온 터미널의 사진을 새로 찍고, 새로 생긴 터미널도 묶는다(움직이는 중이면 멎은 뒤로 미룬다).
+        if freezeWork == nil { scheduleFreezePass() }
         workerReports.tick()
         for cv in canvases.values where !cv.ripples.isEmpty {
             cv.stopRipplesTypedInto { [model] in model.sessions.session(for: $0)?.lastUserKey }
