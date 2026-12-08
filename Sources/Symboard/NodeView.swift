@@ -952,9 +952,11 @@ extension NSImage {
         let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
         guard w > 0, h > 0, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8,
                                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return self }
+                                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return self }
+        // 판을 열기 전에 pt 크기를 정해야 판이 4배로 늘려 그린다. 뒤에 정하면 기호가 1배로 1/4 칸에만 그려져 단추 그림이 1/4 크기로 보였다.
         rep.size = size
+        guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return self }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ctx
         draw(in: NSRect(origin: .zero, size: size), from: .zero, operation: .copy, fraction: 1)
