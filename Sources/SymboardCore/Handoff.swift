@@ -60,6 +60,44 @@ public enum Handoff {
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
+    /// 사람이 친 글로 보지 않는 것: `<…>` 로 시작하는 꼬리표(명령·환경 정보·시스템 안내), AGENTS.md 안내, 보드가 넣은 알림 줄.
+    static func isTypedPrompt(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !t.isEmpty && !t.hasPrefix("<") && !t.hasPrefix("# AGENTS.md") && !t.hasPrefix(WorkerReport.tag)
+    }
+
+    /// claude 대화 기록(jsonl)에서 사람이 마지막으로 친 글(그 콘솔이 받은 일). 끝 알림에 무슨 일이 끝났는지 적을 때 쓴다.
+    public static func claudeLastPrompt(jsonl: String) -> String? {
+        for line in jsonl.split(separator: "\n").reversed() {
+            guard line.contains("\"user\"") else { continue }
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  obj["type"] as? String == "user", obj["isMeta"] as? Bool != true,
+                  let msg = obj["message"] as? [String: Any] else { continue }
+            if let text = msg["content"] as? String {
+                if isTypedPrompt(text) { return text }
+            } else if let blocks = msg["content"] as? [[String: Any]] {
+                // 도구 결과(tool_result)는 글 블록이 없어 건너뛴다.
+                let texts = blocks.compactMap { b -> String? in b["type"] as? String == "text" ? b["text"] as? String : nil }
+                if let t = texts.first(where: isTypedPrompt) { return t }
+            }
+        }
+        return nil
+    }
+
+    /// codex 세션 기록(jsonl)에서 사람이 마지막으로 친 글. 환경 정보·AGENTS.md 도 user 로 들어오므로 거른다.
+    public static func codexLastPrompt(jsonl: String) -> String? {
+        for line in jsonl.split(separator: "\n").reversed() {
+            guard line.contains("\"user\"") else { continue }
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  obj["type"] as? String == "response_item",
+                  let p = obj["payload"] as? [String: Any], p["type"] as? String == "message",
+                  p["role"] as? String == "user", let blocks = p["content"] as? [[String: Any]] else { continue }
+            let text = blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            if isTypedPrompt(text) { return text }
+        }
+        return nil
+    }
+
     /// codex 세션 기록(jsonl)에서 마지막 assistant 글.
     public static func codexLastReply(jsonl: String) -> String? {
         // 끝에서부터 처음 만나는 assistant 글.

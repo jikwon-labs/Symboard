@@ -860,7 +860,10 @@ struct WorkerDoneToasts: View {
                                 Image(systemName: "checkmark.circle.fill").font(.system(size: 16)).foregroundStyle(Color.symAccent)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(L("%@ finished", n.workerName)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.symText)
-                                    Text(subtitle(n)).font(.system(size: 11)).foregroundStyle(Color.symDim)
+                                    Text(subtitle(n)).font(.system(size: 11)).foregroundStyle(Color.symDim).lineLimit(1)
+                                    if let warn = WorkerReporter.draftWarning(n) {
+                                        Text(warn).font(.system(size: 10)).foregroundStyle(Color.symDim.opacity(0.8)).lineLimit(1)
+                                    }
                                 }
                             }
                         }

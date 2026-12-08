@@ -40,6 +40,18 @@ public enum WorkerReport {
         return "\(tag) Consoles \(names.joined(separator: ", ")) finished their goals. Read each report with read_console, then review each one before you pass it on: \(reviewRule) Then start any goals that were waiting on them."
     }
 
+    /// 끝 알림(macOS 알림)에 적을 "무슨 일이 끝났는지" 한 줄. 받은 일의 첫 줄을 마크다운 표시 없이 짧게 줄인다.
+    public static func taskLine(_ prompt: String, limit: Int = 60) -> String? {
+        for raw in prompt.split(whereSeparator: \.isNewline) {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            while let c = line.first, "#>*-•".contains(c) { line = String(line.dropFirst()).trimmingCharacters(in: .whitespaces) }
+            line = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard !line.isEmpty else { continue }
+            return line.count > limit ? String(line.prefix(limit - 1)) + "…" : line
+        }
+        return nil
+    }
+
     /// 지금 lead 에 넣어도 되는가.
     /// - leadStatus: lead 의 지금 상태. 쉬는 중(idle·done)일 때만 넣는다. 일하는 중이면 끼어들고, 선택을 기다리면 그 답으로 들어간다.
     /// - leadIdleSince: lead 가 지금 상태가 된 시각.

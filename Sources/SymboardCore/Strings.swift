@@ -157,8 +157,6 @@ public enum Strings {
         "Tell the lead when a console it opened finishes": "에이전트가 연 콘솔이 끝나면 연 쪽 콘솔에 알림",
         "When a console opened by an agent finishes, Symboard types a one-line notice into the console that opened it once that console is free, and shows a notice at the top right.": "에이전트가 연 콘솔이 일을 끝내면, 그 콘솔을 연 콘솔이 쉴 때 한 줄 알림을 넣고 오른쪽 위에 알림을 띄웁니다.",
         "%@ finished": "%@ 작업 끝남",
-        "Told %@": "%@ 콘솔에 알림",
-        "Will tell %@ when it is free": "%@ 콘솔이 쉬면 알림",
         "%@ has unsent text. It will be told after you send it": "%@ 콘솔에 보내지 않은 글이 있어, 보낸 뒤에 알림",
         "Click to see the report": "눌러서 보고 보기",
         "Dismiss": "닫기",

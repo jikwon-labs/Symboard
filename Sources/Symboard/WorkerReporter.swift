@@ -11,6 +11,8 @@ struct WorkerDoneNotice: Identifiable, Equatable {
     var delivered: Bool
     /// lead 는 쉬는데 사용자가 lead 에 쓰다 만 글이 있어 알림을 미루는 중.
     var waitingOnDraft = false
+    /// 무슨 일이 끝났는지 한 줄(받은 일의 첫 줄). 대화 기록을 읽은 뒤 채운다.
+    var task: String?
 }
 
 /// 에이전트가 연 콘솔이 일을 끝내면 연 콘솔(lead)에 한 줄 알리고, 오른쪽 위에 알림을 띄운다.
@@ -94,8 +96,20 @@ final class WorkerReporter {
         var n = WorkerDoneNotice(workerID: id, workerName: node.title, leadName: tell ? leadNode?.title : nil, delivered: !tell)
         if tell, let lead { n.waitingOnDraft = draftBlocks(lead) }
         show(n)
-        if !NSApp.isActive {
-            SystemNotices.shared.post(title: L("%@ finished", n.workerName), body: Self.subtitle(n), nodeID: id)
+        // 알림 둘째 줄은 lead 상태 대신 무슨 일이 끝났는지(받은 일의 첫 줄). 기록은 밖에서 읽고 다 읽으면 채운다.
+        let inactive = !NSApp.isActive
+        let noticeID = n.id
+        let title = L("%@ finished", n.workerName)
+        let transcript = model.handoff.transcript(of: id)
+        Task.detached(priority: .utility) {
+            let task = HandoffCoordinator.readLastPrompt(transcript).flatMap { WorkerReport.taskLine($0) }
+            await MainActor.run { [weak self] in
+                if let task, let self, let i = self.chrome.workerNotices.firstIndex(where: { $0.id == noticeID }) {
+                    self.chrome.workerNotices[i].task = task
+                }
+                // 앱이 뒤에 있을 때만 macOS 알림을 띄운다. 기록을 못 읽으면 "눌러서 보고 보기".
+                if inactive { SystemNotices.shared.post(title: title, body: task ?? L("Click to see the report"), nodeID: id) }
+            }
         }
     }
 
@@ -107,12 +121,15 @@ final class WorkerReporter {
         return !WorkerReport.canDeliver(leadStatus: st, leadIdleSince: restSince[lead], lastUserKey: s.lastUserKey)
     }
 
-    /// 알림 둘째 줄(오른쪽 위 알림·macOS 알림 같이 쓴다).
+    /// 알림 둘째 줄(오른쪽 위 알림). 무슨 일이 끝났는지, 모르면 "눌러서 보고 보기".
     static func subtitle(_ n: WorkerDoneNotice) -> String {
-        guard let lead = n.leadName else { return L("Click to see the report") }
-        if n.delivered { return L("Told %@", lead) }
-        if n.waitingOnDraft { return L("%@ has unsent text. It will be told after you send it", lead) }
-        return L("Will tell %@ when it is free", lead)
+        n.task ?? L("Click to see the report")
+    }
+
+    /// lead 에 쓰다 만 글이 있어 알림을 미루는 중이면 셋째 줄로 알린다(사용자가 글을 보내야 lead 가 알게 된다).
+    static func draftWarning(_ n: WorkerDoneNotice) -> String? {
+        guard n.waitingOnDraft, let lead = n.leadName else { return nil }
+        return L("%@ has unsent text. It will be told after you send it", lead)
     }
 
     private func flush() {

@@ -114,6 +114,19 @@ final class HandoffCoordinator {
         }
     }
 
+    /// 그 콘솔이 마지막으로 받은 일(사람이 친 마지막 글). 끝 알림에 쓴다.
+    nonisolated static func readLastPrompt(_ t: Transcript?) -> String? {
+        switch t {
+        case .claude(let path):
+            return (try? String(contentsOfFile: path, encoding: .utf8)).flatMap(Handoff.claudeLastPrompt)
+        case .codex(let root, let id):
+            return CodexSessions.file(root: root, id: id)
+                .flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }.flatMap(Handoff.codexLastPrompt)
+        case nil:
+            return nil
+        }
+    }
+
     private func readSummary(_ job: Job, done: @escaping @MainActor (String?) -> Void) {
         let t = transcript(of: job.source)
         // 기록이 없으면 화면 출력에서 표시 사이를 찾는다.

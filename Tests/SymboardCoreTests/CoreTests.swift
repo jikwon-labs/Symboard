@@ -237,6 +237,39 @@ import Testing
         ].joined(separator: "\n")
         #expect(Handoff.codexLastReply(jsonl: lines) == "second")
     }
+
+    @Test func claudeLastPromptSkipsToolResultsAndTags() {
+        let lines = [
+            #"{"type":"user","message":{"role":"user","content":"old task"}}"#,
+            ###"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"## Fix login\nThen run tests"}]}}"###,
+            #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Read"}]}}"#,
+            #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"..."}]}}"#,
+            #"{"type":"user","isMeta":true,"message":{"role":"user","content":"Caveat: meta"}}"#,
+            #"{"type":"user","message":{"role":"user","content":"<command-name>/clear</command-name>"}}"#,
+            #"{"type":"user","message":{"role":"user","content":"[symboard] Console \"Ada\" finished its goal."}}"#,
+        ].joined(separator: "\n")
+        #expect(Handoff.claudeLastPrompt(jsonl: lines) == "## Fix login\nThen run tests")
+        #expect(Handoff.claudeLastPrompt(jsonl: "") == nil)
+    }
+
+    @Test func codexLastPromptSkipsEnvironment() {
+        let lines = [
+            #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"add tests"}]}}"#,
+            #"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}"#,
+            ##"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions"}]}}"##,
+        ].joined(separator: "\n")
+        #expect(Handoff.codexLastPrompt(jsonl: lines) == "add tests")
+    }
+
+    @Test func taskLineIsShortFirstLine() {
+        #expect(WorkerReport.taskLine("\n\n## Fix  the login\nbody") == "Fix the login")
+        #expect(WorkerReport.taskLine("- 로그인 버그 고치기") == "로그인 버그 고치기")
+        #expect(WorkerReport.taskLine("  \n ") == nil)
+        let long = String(repeating: "가", count: 80)
+        let cut = WorkerReport.taskLine(long, limit: 10)
+        #expect(cut == String(repeating: "가", count: 9) + "…")
+    }
 }
 
 @Suite struct GitStatusTests {
