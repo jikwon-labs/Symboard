@@ -77,7 +77,7 @@ import Testing
         let cache = UsageFileCache()
         let t0 = Date(timeIntervalSince1970: 1_000_000)
         func touch(_ size: Int) {
-            _ = cache.records(path: "/a", stamp: .init(modified: t0, size: size)) { [UsageRecord(day: "d", agent: .claude, counts: TokenCounts(input: size))] }
+            _ = cache.records(path: "/a", stamp: .init(modified: t0, size: size)) { _ in [UsageRecord(day: "d", agent: .claude, counts: TokenCounts(input: size))] }
         }
         touch(1)
         #expect(try cache.saveIfDue(to: url, every: 3600, now: t0))

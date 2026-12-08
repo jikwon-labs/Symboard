@@ -2,21 +2,6 @@ import Foundation
 import Testing
 @testable import SymboardCore
 
-@Suite struct ShiftEnterTests {
-    func bytes(_ code: UInt16, cmd: Bool = false, opt: Bool = false, ctrl: Bool = false, shift: Bool = false) -> [UInt8]? {
-        KeyInput.editBytes(keyCode: code, command: cmd, option: opt, control: ctrl, shift: shift)
-    }
-
-    @Test func shiftEnterIsNewline() {
-        #expect(bytes(36, shift: true) == [0x1b, 0x0d])
-        #expect(bytes(76, shift: true) == [0x1b, 0x0d])     // 키패드 Enter
-        #expect(bytes(36) == nil)                           // 그냥 Enter 는 보내기
-        #expect(bytes(36, opt: true) == nil)                // Option+Enter 는 SwiftTerm(Meta) 그대로
-        #expect(bytes(36, cmd: true, shift: true) == nil)
-        #expect(bytes(36, ctrl: true, shift: true) == nil)
-    }
-}
-
 @Suite struct CodexBoardToolsTests {
     @Test func codexLaunchGetsConfigOverrides() {
         let id = UUID()
@@ -93,10 +78,8 @@ import Testing
         #expect(AgentLimits.exceeded(callerDepth: 0, opened: 1, maxDepth: 4, maxOpened: 1)?.contains("opened 1 console (") == true)
     }
 
-    @Test func prefsDefaultAndChange() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let prefs = Prefs(directory: dir)
+    @Test func prefsDefaultAndChange() {
+        let prefs = tempPrefs()
         #expect(AgentLimits.maxDepth(prefs) == 4 && AgentLimits.maxOpened(prefs) == 12)
         AgentLimits.setMaxDepth(7, prefs); AgentLimits.setMaxOpened(3, prefs)
         #expect(AgentLimits.maxDepth(prefs) == 7 && AgentLimits.maxOpened(prefs) == 3)

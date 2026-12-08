@@ -611,12 +611,6 @@ final class CanvasView: NSView {
         for (nid, v) in nodeViews { v.isSelected = ids.contains(nid) }
     }
 
-    /// Delete 로 지울 대상: 끌어 고른 노드들, 없으면 고른 노드 하나.
-    var deletionTargets: [UUID] {
-        if !markedNodeIDs.isEmpty { return Array(markedNodeIDs) }
-        return selectedNodeID.map { [$0] } ?? []
-    }
-
     // MARK: 그리기
 
     override func draw(_ dirtyRect: NSRect) {
@@ -714,19 +708,6 @@ final class CanvasView: NSView {
         guard let i = ws.strokes.lastIndex(where: { Ink.hits($0, p, radius: r) }) else { return }
         model.mutateWorkspace(workspaceID) { $0.strokes.remove(at: i) }
         syncInk()
-    }
-
-    static func draw(stroke: Stroke, offset: CGFloat) {
-        guard let first = stroke.points.first else { return }
-        let path = NSBezierPath()
-        path.lineWidth = stroke.width
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        path.move(to: NSPoint(x: first.x + offset, y: first.y + offset))
-        for p in stroke.points.dropFirst() { path.line(to: NSPoint(x: p.x + offset, y: p.y + offset)) }
-        if stroke.points.count == 1 { path.line(to: NSPoint(x: first.x + offset + 0.1, y: first.y + offset)) }
-        NSColor(hex: stroke.colorHex).setStroke()
-        path.stroke()
     }
 
     // MARK: 마우스: 빈 곳을 왼쪽 단추로 끌면 범위 선택, 가운데 단추(휠)로 끌면 이동, 펜 도구면 그리기

@@ -136,10 +136,4 @@ import Testing
         #expect(L10n.translate("%d hours ago", to: .ko) == "%d시간 전")
         #expect(L10n.translate("just now", to: .ko) == "방금")
     }
-
-    @Test func oldStateDecodesWithoutTimestamp() throws {
-        let data = try StateStore.encode(AppState.initial())
-        let s = try StateStore.decode(data)
-        #expect(s.workspaces[0].lastActiveAt == nil)
-    }
 }

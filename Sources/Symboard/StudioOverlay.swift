@@ -133,10 +133,7 @@ struct StudioOverlay: View {
                         }
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 18).fill(Color.symSurface))
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.symBorder))
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .shadow(color: .black.opacity(0.6), radius: 30, y: 10)
+                .modalCard()
                 .padding(.leading, 84).padding(.trailing, 76).padding(.top, 58).padding(.bottom, 92)
             }
             .environment(\.locale, Locale(identifier: "en_US"))
@@ -188,6 +185,22 @@ struct StudioOverlay: View {
         .padding(14)
     }
 
+    /// 고친 표시와 읽기 전용 표시.
+    @ViewBuilder var editBadges: some View {
+        if studio.dirty { Text(L("• Edited")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: "#E9C46A")) }
+        if studio.readOnly { Text(L("Read only")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.symDim) }
+    }
+
+    /// 원본처럼 저장하면 단추 자체가 흐린 "✓ Saved" 로 바뀌고, 다시 고치면 Save 로 돌아온다.
+    var saveButton: some View {
+        let justSaved = !studio.dirty && studio.note == "Saved"
+        return Button { studio.save() } label: {
+            Label(L(justSaved ? "Saved" : "Save"), systemImage: justSaved ? "checkmark" : "square.and.arrow.down")
+        }
+        .buttonStyle(PillButtonStyle()).axName(justSaved ? "Saved" : "Save")
+        .keyboardShortcut("s", modifiers: .command).disabled(!studio.dirty)
+    }
+
     @ViewBuilder func topBar(_ kind: String) -> some View {
         HStack(spacing: 8) {
             if kind == "Markdown" {
@@ -196,8 +209,7 @@ struct StudioOverlay: View {
                 let w = Markdown.wordCount(studio.text)
                 if studio.selected != nil {
                     Text(L("%d words · ~%d min", w.words, w.minutes)).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.symDim)
-                    if studio.dirty { Text(L("• Edited")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: "#E9C46A")) }
-                    if studio.readOnly { Text(L("Read only")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.symDim) }
+                    editBadges
                 }
                 Spacer()
                 HStack(spacing: 2) {
@@ -206,13 +218,8 @@ struct StudioOverlay: View {
                     }
                 }
                 // 코드 스튜디오와 같은 Save → "✓ Saved"(원본 studio-code). 마크다운도 Source 에서 고친 것을 저장한다.
-                let justSaved = !studio.dirty && studio.note == "Saved"
-                Button { studio.save() } label: {
-                    Label(L(justSaved ? "Saved" : "Save"), systemImage: justSaved ? "checkmark" : "square.and.arrow.down")
-                }
-                .buttonStyle(PillButtonStyle()).axName(justSaved ? "Saved" : "Save")
-                .keyboardShortcut("s", modifiers: .command).disabled(!studio.dirty)
-                Button { c.studioAddToBoard() } label: { Label(L("Add to Board"), systemImage: "rectangle.on.rectangle") }.buttonStyle(PillButtonStyle())
+                saveButton
+                Button { c.studioInsert() } label: { Label(L("Add to Board"), systemImage: "rectangle.on.rectangle") }.buttonStyle(PillButtonStyle())
                 Button { c.studioExportPDF() } label: { Label(L("Export PDF"), systemImage: "arrow.down.doc") }.buttonStyle(PillButtonStyle(prominent: true))
             } else {
                 Image(systemName: "chevron.left.forwardslash.chevron.right").foregroundStyle(Color.symAccent).font(.system(size: 11))
@@ -225,19 +232,12 @@ struct StudioOverlay: View {
                     Text(studio.language).font(.system(size: 9, weight: .bold, design: .monospaced)).foregroundStyle(Color(hex: "#56A8F5"))
                         .padding(.horizontal, 5).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 4).fill(Color(hex: "#56A8F5").opacity(0.15)))
                     Text(L("%d lines · %@", studio.lineCount, Self.bytes(studio.byteCount))).font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.symDim)
-                    if studio.dirty { Text(L("• Edited")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: "#E9C46A")) }
-                    if studio.readOnly { Text(L("Read only")).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.symDim) }
-                    else if !studio.note.isEmpty, studio.note != "Saved" { Text(studio.note).font(.system(size: 11)).foregroundStyle(Color.symAccent) }
+                    editBadges
+                    if !studio.readOnly, !studio.note.isEmpty, studio.note != "Saved" { Text(studio.note).font(.system(size: 11)).foregroundStyle(Color.symAccent) }
                 }
                 Spacer()
                 Button { c.studioAddFolder() } label: { Label(L("Add folder"), systemImage: "folder.badge.plus") }.buttonStyle(PillButtonStyle())
-                // 원본처럼 저장하면 단추 자체가 흐린 "✓ Saved" 로 바뀌고, 다시 고치면 Save 로 돌아온다.
-                let justSaved = !studio.dirty && studio.note == "Saved"
-                Button { studio.save() } label: {
-                    Label(L(justSaved ? "Saved" : "Save"), systemImage: justSaved ? "checkmark" : "square.and.arrow.down")
-                }
-                .buttonStyle(PillButtonStyle()).axName(justSaved ? "Saved" : "Save")
-                .keyboardShortcut("s", modifiers: .command).disabled(!studio.dirty)
+                saveButton
                 Button { c.studioInsert() } label: { Label(L("Insert"), systemImage: "rectangle.on.rectangle") }.buttonStyle(PillButtonStyle(prominent: true))
                     .disabled(studio.selected == nil)
             }

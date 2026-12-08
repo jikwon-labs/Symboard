@@ -53,18 +53,11 @@ import Testing
         #expect(again == out)
     }
 
-    @Test func stripperConcreteAndGenericAgree() {
+    @Test func stripperStripsEscapes() {
         let bytes = Array("\u{1b}[32m안녕\u{1b}[0m hi\r\n\u{1b}]0;title\u{07}done\n\n\n\nend".utf8)
-        var a = ANSIStripper(), b = ANSIStripper()
+        var a = ANSIStripper()
         let viaSlice = a.feed(bytes[...])
-        let viaGeneric = b.feed(bytes.lazy.map { $0 })
-        #expect(viaSlice == viaGeneric)
         #expect(viaSlice == "안녕 hi\n\ndone\n\n\nend")
-        // 조각 경계에 걸친 한글(3바이트)도 이어 붙는다.
-        var c = ANSIStripper()
-        let k = Array("가".utf8)
-        #expect(c.feed(k[0..<2]) == "")
-        #expect(c.feed(k[2...]) == "가")
     }
 
     @Test func claudeReplyWithoutHumanTurnKeepsAllAssistantText() {

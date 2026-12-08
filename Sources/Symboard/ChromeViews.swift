@@ -56,7 +56,7 @@ struct TopLeftBar: View {
                 .padding(4)
                 .floatingCapsule(radius: 12)
 
-                Button { c.closeProject() } label: {
+                Button { c.goHome() } label: {
                     HStack(spacing: 6) { Image(systemName: "xmark"); Text(L("Close")) }
                 }
                 .buttonStyle(PillButtonStyle())

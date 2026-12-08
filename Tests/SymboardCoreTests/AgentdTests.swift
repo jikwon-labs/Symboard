@@ -79,14 +79,13 @@ import Testing
         #expect(AgentdUpgrade.decide(daemon: old, appBuild: "old", sessions: 0) == .use)
     }
 
-    @Test func keepConsolesDefaultsOn() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let prefs = Prefs(directory: dir)
-        #expect(KeepConsolesPrefs.enabled(prefs))
-        KeepConsolesPrefs.setEnabled(false, prefs)
-        #expect(!KeepConsolesPrefs.enabled(prefs))
-        KeepConsolesPrefs.setEnabled(true, prefs)
-        #expect(KeepConsolesPrefs.enabled(prefs))
+    @Test func unixSocketBindsAndConnects() {
+        let path = "/tmp/symboard-test-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(path) }
+        let server = socket(AF_UNIX, SOCK_STREAM, 0), client = socket(AF_UNIX, SOCK_STREAM, 0)
+        defer { close(server); close(client) }
+        #expect(UnixSocket.bind(server, path) && listen(server, 1) == 0)
+        #expect(UnixSocket.connect(client, path))
+        #expect(!UnixSocket.fits(String(repeating: "a", count: 200)))
     }
 }

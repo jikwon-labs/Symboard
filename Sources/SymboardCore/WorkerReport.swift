@@ -14,16 +14,7 @@ public enum WorkerReport {
 
     /// 이 콘솔을 연 콘솔. spawned·handoff 선을 거슬러 올라가 처음 만나는 콘솔(사이의 프롬프트 카드는 지나간다). 없으면 nil.
     public static func parentConsole(of id: UUID, links: [NodeLink], isConsole: (UUID) -> Bool) -> UUID? {
-        var parent: [UUID: UUID] = [:]
-        for l in links where AgentLimits.chainStyles.contains(l.style ?? "") && parent[l.to] == nil { parent[l.to] = l.from }
-        var seen: Set<UUID> = [id]
-        var cur = id
-        while let p = parent[cur], !seen.contains(p) {
-            if isConsole(p) { return p }
-            seen.insert(p)
-            cur = p
-        }
-        return nil
+        AgentLimits.ancestors(of: id, links: links).first(where: isConsole)
     }
 
     /// 끝 알림에 붙이는 검토 지시. 보고를 옮기기만 하지 말고 직접 확인한 뒤 알리게 한다.
@@ -87,7 +78,5 @@ public enum WorkerReport {
                 if !alive(lead) || kept.isEmpty { pending[lead] = nil } else { pending[lead] = kept }
             }
         }
-
-        public var isEmpty: Bool { pending.isEmpty }
     }
 }

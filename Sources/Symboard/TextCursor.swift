@@ -1,43 +1,5 @@
 import AppKit
 
-/// 커서 시험용 기록. 화면 캡처에는 마우스 커서가 찍히지 않아서, `SYMBOARD_CURSORLOG=<파일>` 로 띄우면
-/// 0.1초마다 마우스 아래 뷰와 `NSCursor.current` 를 보고 바뀔 때만 한 줄 적는다.
-@MainActor
-enum CursorWatch {
-    private static var timer: Timer?
-    private static var last = ""
-
-    static func start(window: NSWindow) {
-        guard timer == nil, let path = ProcessInfo.processInfo.environment["SYMBOARD_CURSORLOG"] else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak window] _ in
-            MainActor.assumeIsolated {
-                guard let window, let content = window.contentView else { return }
-                let loc = window.mouseLocationOutsideOfEventStream
-                let hit = content.hitTest(content.superview?.convert(loc, from: nil) ?? loc)
-                var chain: [String] = []
-                var v = hit
-                while let cur = v, chain.count < 4 {
-                    chain.append(String(describing: type(of: cur)).components(separatedBy: "<").first ?? "?")
-                    v = cur.superview
-                }
-                let line = "pt=\(Int(loc.x)),\(Int(window.frame.height - loc.y)) cursor=\(name(NSCursor.current)) key=\(window.isKeyWindow) active=\(NSApp.isActive) rects=\(window.areCursorRectsEnabled) view=\(chain.joined(separator: "<"))"
-                guard line != last else { return }
-                last = line
-                let stamped = "\(Date().timeIntervalSince1970) \(line)\n"
-                if let h = FileHandle(forWritingAtPath: path) { h.seekToEndOfFile(); h.write(Data(stamped.utf8)); try? h.close() }
-                else { try? stamped.write(toFile: path, atomically: true, encoding: .utf8) }
-            }
-        }
-    }
-
-    static func name(_ c: NSCursor) -> String {
-        let known: [(NSCursor, String)] = [(.arrow, "arrow"), (.iBeam, "iBeam"), (.openHand, "openHand"), (.closedHand, "closedHand"),
-                                          (.crosshair, "crosshair"), (.pointingHand, "pointingHand"), (.resizeLeftRight, "resizeLR"),
-                                          (.resizeUpDown, "resizeUD"), (.iBeamCursorForVerticalLayout, "iBeamV")]
-        return known.first { $0.0 == c }?.1 ?? "other(\(c.hashValue))"
-    }
-}
-
 /// 글 입력칸 위에서 I 모양 커서.
 ///
 /// 원인(7차): SwiftUI 입력칸(`TextField`·`TextEditor`)은 AppKit 커서 사각형으로 I 커서를 거는데,

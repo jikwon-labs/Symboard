@@ -6,7 +6,6 @@ import SymboardCore
 /// 백그라운드 프로그램 symboard-agentd 에 맡긴다(RemoteLink, 13차). 화면 쪽은 어느 쪽인지 모른다.
 @MainActor
 protocol ConsoleLink: AnyObject {
-    var running: Bool { get }
     /// 셸 콘솔이 프롬프트에서 쉬는지(앞 프로세스 그룹이 셸 자신). 모르면 nil.
     var atPrompt: Bool? { get }
     /// 출력. replay 는 다시 붙을 때 받는 지난 출력(상태 판정에 넣지 않는다).
@@ -36,8 +35,6 @@ final class LocalLink: ConsoleLink, LocalProcessDelegate {
     var onExit: ((Int32?) -> Void)?
 
     init() { process = LocalProcess(delegate: self) }
-
-    var running: Bool { process.running }
 
     var atPrompt: Bool? {
         let fd = process.childfd, pid = process.shellPid
@@ -234,8 +231,6 @@ final class AgentdHost {
     private var links: [UUID: Weak] = [:]
     private struct Weak { weak var link: RemoteLink? }
 
-    /// 연결한 agentd 의 인사. 디버그·시험용.
-    private(set) var daemon: AgentdHello?
     /// 처음 붙었을 때 agentd 가 이미 맡고 있던 콘솔.
     private(set) var initialSessions: [AgentdSessionInfo] = []
 
@@ -250,11 +245,7 @@ final class AgentdHost {
     }
 
     /// 앱 번들(또는 빌드 폴더) 안 agentd. 없으면 nil.
-    static var bundledExecutable: URL? {
-        guard let dir = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
-        let u = dir.appendingPathComponent(Agentd.executableName)
-        return FileManager.default.isExecutableFile(atPath: u.path) ? u : nil
-    }
+    static var bundledExecutable: URL? { BoardToolServer.sibling(Agentd.executableName) }
 
     /// 앱이 들고 온 agentd 의 빌드 값(실행 파일 내용의 해시).
     static let bundledBuild: String? = bundledExecutable.flatMap { try? Data(contentsOf: $0) }.map(AgentdPaths.buildID)
@@ -268,7 +259,7 @@ final class AgentdHost {
         guard let build = Self.bundledBuild else { return false }
         if let (cfd, hello, list) = Self.handshake(socketPath) {
             if AgentdUpgrade.decide(daemon: hello, appBuild: build, sessions: list.count) == .use {
-                adopt(cfd, hello: hello, sessions: list)
+                adopt(cfd, sessions: list)
                 return true
             }
             // 맡은 콘솔이 없는 옛 빌드: 끄고 새로 띄운다.
@@ -280,8 +271,8 @@ final class AgentdHost {
         }
         guard launch(build: build) else { return false }
         for _ in 0..<60 {
-            if let (cfd, hello, list) = Self.handshake(socketPath) {
-                adopt(cfd, hello: hello, sessions: list)
+            if let (cfd, _, list) = Self.handshake(socketPath) {
+                adopt(cfd, sessions: list)
                 return true
             }
             usleep(50_000)
@@ -343,18 +334,7 @@ final class AgentdHost {
         guard fd >= 0 else { return nil }
         var one: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(path.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { close(fd); return nil }
-        withUnsafeMutableBytes(of: &addr.sun_path) { p in
-            p.copyBytes(from: bytes)
-            p[bytes.count] = 0
-        }
-        let ok = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-        }
-        guard ok == 0, writeAll(fd, AgentdFrame(.hello).encoded() + AgentdFrame(.list).encoded()) else { close(fd); return nil }
+        guard UnixSocket.connect(fd, path), writeAll(fd, AgentdFrame(.hello).encoded() + AgentdFrame(.list).encoded()) else { close(fd); return nil }
         var reader = AgentdFrameReader()
         var hello: AgentdHello?
         var list: [AgentdSessionInfo]?
@@ -387,9 +367,8 @@ final class AgentdHost {
         }
     }
 
-    private func adopt(_ cfd: Int32, hello: AgentdHello, sessions: [AgentdSessionInfo]) {
+    private func adopt(_ cfd: Int32, sessions: [AgentdSessionInfo]) {
         fd = cfd
-        daemon = hello
         if initialSessions.isEmpty { initialSessions = sessions }
         reader = AgentdFrameReader()
         outbox = Data()

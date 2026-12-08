@@ -7,7 +7,7 @@ enum NodeContentFactory {
     static func make(node: BoardNode, model: AppModel) -> NodeContent {
         switch node.kind {
         case .sticky:
-            return HostedContent(node: node, model: model, menu: StickyColors.menu) { StickyView(box: $0, isSticky: true) }
+            return HostedContent(node: node, model: model, menu: StickyColors.menu) { StickyView(box: $0) }
         case .text:
             return HostedContent(node: node, model: model) { TitleTextView(box: $0) }
         case .checklist:
@@ -44,5 +44,4 @@ final class PlaceholderContent: NodeContent {
     let label: NSTextField
     var view: NSView { label }
     init(text: String) { label = NSTextField(labelWithString: text) }
-    func sync(node: BoardNode) {}
 }

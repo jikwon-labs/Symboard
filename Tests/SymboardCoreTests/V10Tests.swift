@@ -3,14 +3,8 @@ import Testing
 @testable import SymboardCore
 
 @Suite struct UIPrefsTests {
-    func prefs() throws -> Prefs {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return Prefs(directory: dir)
-    }
-
     @Test func firstRunUntilChosen() throws {
-        let p = try prefs()
+        let p = tempPrefs()
         #expect(UIPrefs.needsFirstRunChoice(p))
         #expect(UIPrefs.appearance(p) == .system && UIPrefs.language(p) == .system)
         UIPrefs.setAppearance(.light, p)

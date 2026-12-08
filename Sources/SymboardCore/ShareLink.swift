@@ -57,11 +57,6 @@ public enum ShareLink {
                            bodyStart: end.upperBound - data.startIndex)
     }
 
-    /// 요청 머리 첫 줄에서 메서드와 경로를 꺼낸다. 머리가 아직 덜 왔으면 nil.
-    public static func requestLine(_ data: Data) -> (method: String, path: String)? {
-        requestHead(data).map { ($0.method, $0.path) }
-    }
-
     /// 입력 몸통 최대 크기.
     public static let maxInputBytes = 64_000
 

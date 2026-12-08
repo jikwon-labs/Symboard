@@ -154,8 +154,6 @@ final class FileContent: NodeContent {
         host.rootView = AnyView(FileCardView(url: url, text: CodeStyle.load(url)).localized())
     }
 
-    func sync(node: BoardNode) {}
-
     func menuItems() -> [NSMenuItem] {
         [ClosureMenuItem(title: L("Open in Studio")) { [weak self] in
              guard let self, let c = (NSApp.delegate as? AppDelegate)?.windowController else { return }

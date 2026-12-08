@@ -20,8 +20,6 @@ final class ArchivedConsoleContent: NodeContent {
         ).localized())
     }
 
-    func sync(node: BoardNode) {}
-
     func menuItems() -> [NSMenuItem] {
         [ClosureMenuItem(title: L("Unarchive")) { [weak self] in
              guard let self else { return }

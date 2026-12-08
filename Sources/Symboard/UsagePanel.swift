@@ -160,8 +160,7 @@ final class UsageStore: ObservableObject {
             }
             return out
         }
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
+        let fmt = UsageParser.dayFormatter
         // 읽을 파일 목록(순서가 합칠 때 중복을 가르므로 그대로 지킨다).
         var jobs: [(path: String, modified: Date, size: Int, claude: Bool)] = []
         for root in claudeRoots { for f in files(under: root + "/projects") { jobs.append((f.0, f.1, f.2, true)) } }
@@ -371,13 +370,7 @@ struct UsagePopover: View {
                             Spacer()
                             Text("\(l.percent)%").font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.symText)
                         }
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.symRaised)
-                                Capsule().fill(tint).frame(width: g.size.width * min(1, Double(l.percent) / 100))
-                            }
-                        }
-                        .frame(height: 5)
+                        Meter(frac: min(1, Double(l.percent) / 100), tint: tint)
                         if let r = l.resets {
                             Text(L("Resets %@", r)).font(.system(size: 10, design: .monospaced)).foregroundStyle(Color.symDim)
                         }
@@ -389,14 +382,7 @@ struct UsagePopover: View {
                         Spacer()
                         Text(UsageStats.short(stats.weekTokens)).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.symText)
                     }
-                    GeometryReader { g in
-                        let frac = stats.totalTokens > 0 ? min(1, Double(stats.weekTokens) / Double(max(stats.byDay.values.max() ?? 1, 1) * 7)) : 0
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.symRaised)
-                            Capsule().fill(tint).frame(width: g.size.width * frac)
-                        }
-                    }
-                    .frame(height: 5)
+                    Meter(frac: stats.totalTokens > 0 ? min(1, Double(stats.weekTokens) / Double(max(stats.byDay.values.max() ?? 1, 1) * 7)) : 0, tint: tint)
                 }
                 label("ACTIVITY")
                 Heatmap(byDay: stats.byDay, tint: tint)
@@ -432,13 +418,7 @@ struct UsagePopover: View {
                 Spacer()
                 Text("\(Int((v * 100).rounded()))%").font(.system(size: 12, design: .monospaced)).foregroundStyle(tint)
             }
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.symRaised)
-                    Capsule().fill(tint).frame(width: g.size.width * v)
-                }
-            }
-            .frame(height: 5)
+            Meter(frac: v, tint: tint)
             Text(sub).font(.system(size: 10)).foregroundStyle(Color.symDim)
         }
     }
@@ -461,7 +441,7 @@ struct UsagePopover: View {
     }
 
     var bars: [Bar] {
-        let fmt = DateFormatter(); fmt.dateFormat = "yyyy-MM-dd"
+        let fmt = UsageParser.dayFormatter
         let cutoff = Calendar.current.startOfDay(for: Date()).addingTimeInterval(-29 * 86400)
         var out: [Bar] = []
         for (a, recs) in store.records {
@@ -522,13 +502,7 @@ struct UsagePopover: View {
                             Text(UsageStats.short(v)).font(.system(size: 12, design: .monospaced)).foregroundStyle(Color.symText)
                             Text("\(Int(Double(v) / Double(agentSum) * 100))%").font(.system(size: 11, design: .monospaced)).foregroundStyle(Color.symDim)
                         }
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.symRaised)
-                                Capsule().fill(Color(hex: c.colorHex)).frame(width: g.size.width * Double(v) / Double(agentSum))
-                            }
-                        }
-                        .frame(height: 5)
+                        Meter(frac: Double(v) / Double(agentSum), tint: Color(hex: c.colorHex))
                     }
                 }
                 Text(L("Read from each agent's local session logs. Agents that do not keep token counts on disk are not shown."))
@@ -557,8 +531,7 @@ struct UsagePopover: View {
     }
 
     static func prettyDay(_ d: String) -> String {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        guard let date = f.date(from: d) else { return d }
+        guard let date = UsageParser.dayFormatter.date(from: d) else { return d }
         return date.formatted(Date.FormatStyle().month(.abbreviated).day().locale(en))
     }
 
@@ -586,7 +559,7 @@ struct Heatmap: View {
         let today = cal.startOfDay(for: Date())
         let weeks = 52
         let start = cal.date(byAdding: .day, value: -(weeks * 7 - 1) - (cal.component(.weekday, from: today) - 1), to: today)!
-        let fmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f }()
+        let fmt = UsageParser.dayFormatter
         let maxV = max(byDay.values.max() ?? 1, 1)
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 2) {
@@ -612,5 +585,21 @@ struct Heatmap: View {
                 Text(L("More")).font(.system(size: 9)).foregroundStyle(Color.symDim)
             }
         }
+    }
+}
+
+/// 사용량 막대: 둥근 바탕 위에 frac(0~1) 만큼 채운다.
+private struct Meter: View {
+    var frac: Double
+    var tint: Color
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.symRaised)
+                Capsule().fill(tint).frame(width: g.size.width * frac)
+            }
+        }
+        .frame(height: 5)
     }
 }

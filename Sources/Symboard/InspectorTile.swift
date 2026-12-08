@@ -14,8 +14,6 @@ final class InspectorContent: NodeContent {
         inspector = InspectorModel(webID: node.text.flatMap(UUID.init(uuidString:)))
         host = CanvasHostingView(rootView: InspectorView(model: inspector).localized())
     }
-
-    func sync(node: BoardNode) {}
 }
 
 struct DOMNode: Identifiable {

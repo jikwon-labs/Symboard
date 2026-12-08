@@ -10,6 +10,25 @@ public struct Rect: Codable, Equatable, Hashable, Sendable {
     public init(x: Double, y: Double, w: Double, h: Double) {
         self.x = x; self.y = y; self.w = w; self.h = h
     }
+
+    public var maxX: Double { x + w }
+    public var maxY: Double { y + h }
+
+    /// gap 만큼 띄워 봐도 겹치는지.
+    public func overlaps(_ o: Rect, gap: Double = 0) -> Bool {
+        x < o.maxX + gap && o.x < maxX + gap && y < o.maxY + gap && o.y < maxY + gap
+    }
+
+    /// rects 를 모두 담는 사각형. 비었으면 nil.
+    public static func bounds<S: Sequence>(_ rects: S) -> Rect? where S.Element == Rect {
+        var it = rects.makeIterator()
+        guard let first = it.next() else { return nil }
+        var minX = first.x, minY = first.y, maxX = first.maxX, maxY = first.maxY
+        while let r = it.next() {
+            minX = min(minX, r.x); minY = min(minY, r.y); maxX = max(maxX, r.maxX); maxY = max(maxY, r.maxY)
+        }
+        return Rect(x: minX, y: minY, w: maxX - minX, h: maxY - minY)
+    }
 }
 
 public struct Point: Codable, Equatable, Sendable {

@@ -50,7 +50,6 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     private(set) var rawTail: [UInt8] = []
     /// 받은 그대로의 출력이 들어올 때 불린다(보기 전용 공유).
     var rawListeners: [UUID: (ArraySlice<UInt8>) -> Void] = [:]
-    var onTitle: ((String) -> Void)?
     var onExit: ((Int32?) -> Void)?
     private var stripper = ANSIStripper()
 
@@ -256,17 +255,12 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
             }
             return cachedWaiting ?? false
         }
-        lastResolved = st
         return st
     }
 
     /// 지난 판정 뒤로 화면이 바뀌었을 수 있다(출력·크기 변화).
     private var screenDirty = true
     private var cachedWaiting: Bool?
-    func markScreenDirty() { screenDirty = true }
-
-    /// 마지막 최종 판정(넘겨주기·디버그용).
-    private(set) var lastResolved: NodeStatus?
 
     /// 사용자가 이 노드를 봤다(선택·Go to). Done 을 푼다.
     func acknowledge() { tracker.acknowledge() }
@@ -312,7 +306,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         statusMTime = mtime
         if let word = try? String(contentsOf: statusFile, encoding: .utf8),
            let state = HookState(rawValue: word.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            tracker.noteHook(state, at: mtime)
+            tracker.noteHook(state)
         }
         // claude 가 실제로 쓰는 세션 id(훅이 적어 둔 것). 다르면 알려서 이어하기가 그 id 를 쓰게 한다.
         if let raw = try? String(contentsOfFile: statusFile.path + ".sid", encoding: .utf8),
@@ -387,9 +381,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 
-    nonisolated func setTerminalTitle(source: TerminalView, title: String) {
-        MainActor.assumeIsolated { onTitle?(title) }
-    }
+    nonisolated func setTerminalTitle(source: TerminalView, title: String) {}
 
     nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 

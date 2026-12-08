@@ -103,25 +103,21 @@ final class HandoffCoordinator {
 
     /// 큰 세션 기록(수백 MB)을 읽고 푸는 일. 메인에서 하면 넘겨주기 때 화면이 1초 넘게 멈췄다.
     nonisolated static func readReply(_ t: Transcript?) -> String? {
-        switch t {
-        case .claude(let path):
-            return (try? String(contentsOfFile: path, encoding: .utf8)).flatMap(Handoff.claudeLastReply)
-        case .codex(let root, let id):
-            return CodexSessions.file(root: root, id: id)
-                .flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }.flatMap(Handoff.codexLastReply)
-        case nil:
-            return nil
-        }
+        read(t, claude: Handoff.claudeLastReply, codex: Handoff.codexLastReply)
     }
 
     /// 그 콘솔이 마지막으로 받은 일(사람이 친 마지막 글). 끝 알림에 쓴다.
     nonisolated static func readLastPrompt(_ t: Transcript?) -> String? {
+        read(t, claude: Handoff.claudeLastPrompt, codex: Handoff.codexLastPrompt)
+    }
+
+    /// 세션 기록 파일을 읽어 claude·codex 각자의 방식으로 푼다.
+    private nonisolated static func read(_ t: Transcript?, claude: (String) -> String?, codex: (String) -> String?) -> String? {
         switch t {
         case .claude(let path):
-            return (try? String(contentsOfFile: path, encoding: .utf8)).flatMap(Handoff.claudeLastPrompt)
+            return (try? String(contentsOfFile: path, encoding: .utf8)).flatMap(claude)
         case .codex(let root, let id):
-            return CodexSessions.file(root: root, id: id)
-                .flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }.flatMap(Handoff.codexLastPrompt)
+            return CodexSessions.file(root: root, id: id).flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }.flatMap(codex)
         case nil:
             return nil
         }

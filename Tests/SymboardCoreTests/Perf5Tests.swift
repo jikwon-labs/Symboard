@@ -21,7 +21,7 @@ import Testing
         let cache = UsageFileCache()
         let st = UsageFileCache.Stamp(modified: Date(timeIntervalSince1970: 1000), size: 10)
         let recs = (0..<20).map { rec("session-0123456789-abcdefghij-\(0)", "model-name-longer-than-15", "key\($0)") }
-        let r = cache.records(path: "/a", stamp: st) { recs }
+        let r = cache.records(path: "/a", stamp: st) { _ in recs }
         #expect(r == recs)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("perf5-usage-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -29,7 +29,7 @@ import Testing
         let loaded = UsageFileCache()
         loaded.load(from: url)
         var reads = 0
-        let again = loaded.records(path: "/a", stamp: st) { reads += 1; return [] }
+        let again = loaded.records(path: "/a", stamp: st) { _ in reads += 1; return [] }
         #expect(reads == 0)
         #expect(again == recs)
     }

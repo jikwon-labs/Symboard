@@ -57,7 +57,6 @@ struct MissionMapView: View {
     }
 
     var subtitle: String {
-        let working = consoles.filter { status($0.id) == .working }.count
         return [Ln(orchestrators.count, "%d orchestrator", "%d orchestrators"), Ln(teams.count, "%d team", "%d teams"), Ln(consoles.count, "%d console", "%d consoles"), L("%d working", consoles.filter { status($0.id) == .working }.count)].joined(separator: " · ")
     }
 
@@ -79,10 +78,7 @@ struct MissionMapView: View {
                 }
             }
             .frame(maxWidth: 1120, maxHeight: 700)
-            .background(RoundedRectangle(cornerRadius: 18).fill(Color.symSurface))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.symBorder))
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .shadow(color: .black.opacity(0.6), radius: 30, y: 10)
+            .modalCard()
             .padding(.horizontal, 60).padding(.vertical, 50)
         }
     }
@@ -143,8 +139,6 @@ struct MissionMapView: View {
     }
 
     // MARK: 그래프
-
-    struct Placed { var id: UUID; var y: CGFloat }
 
     var graph: some View {
         let rows = visible

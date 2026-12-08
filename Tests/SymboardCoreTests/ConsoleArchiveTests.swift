@@ -136,7 +136,7 @@ import Testing
     }
 
     @Test func autoArchivePrefs() {
-        let prefs = Prefs(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let prefs = tempPrefs()
         #expect(ConsoleArchive.autoEnabled(prefs))
         #expect(ConsoleArchive.minutes(prefs) == ConsoleArchive.defaultMinutes)
         ConsoleArchive.setAutoEnabled(false, prefs)

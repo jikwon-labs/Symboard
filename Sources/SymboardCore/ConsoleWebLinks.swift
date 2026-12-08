@@ -58,8 +58,7 @@ public enum ConsoleWebLinks {
     /// - 주소 조각(긴 주소가 다음 줄로 넘어간 부분)이면 known 중 그 조각을 품은 가장 최근 주소.
     /// - localhost:3000 처럼 http 가 없는 로컬 주소도 연다.
     public static func url(at index: Int, in line: String, known: [String]) -> String? {
-        let chars = Array(line)
-        guard index >= 0, index < chars.count, !chars[index].isWhitespace else { return nil }
+        guard let word = ConsoleImageLinks.word(at: index, in: line) else { return nil }
         for r in ranges(in: line) {
             let lo = line.distance(from: line.startIndex, to: r.lowerBound)
             let hi = line.distance(from: line.startIndex, to: r.upperBound)
@@ -68,10 +67,7 @@ public enum ConsoleWebLinks {
             return known.last(where: { $0.count > u.count && $0.hasPrefix(u) }) ?? u
         }
         // 클릭한 자리의 공백 없는 덩어리.
-        var lo = index, hi = index
-        while lo > 0, !chars[lo - 1].isWhitespace { lo -= 1 }
-        while hi + 1 < chars.count, !chars[hi + 1].isWhitespace { hi += 1 }
-        let token = String(trim(Substring(String(chars[lo...hi]))))
+        let token = String(trim(Substring(word)))
         if token.count >= 6, let u = known.last(where: { $0.contains(token) }) { return u }
         if token.range(of: #"^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(/\S*)?$"#, options: .regularExpression) != nil {
             return "http://" + token

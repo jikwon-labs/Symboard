@@ -390,8 +390,6 @@ final class GitContent: NodeContent {
         host = CanvasHostingView(rootView: GitCardView(card: card).localized())
     }
 
-    func sync(node: BoardNode) {}
-
     func menuItems() -> [NSMenuItem] {
         [ClosureMenuItem(title: L("Refresh")) { [weak self] in
             guard let self else { return }

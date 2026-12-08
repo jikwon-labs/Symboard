@@ -11,7 +11,6 @@ final class AgentJob {
         var cwd: String
         /// claude --tools 값. ""=도구 없음, 예: "Read,Glob,Grep".
         var tools: String = "Read,Glob,Grep"
-        var systemPrompt: String?
     }
 
     private(set) var process: Process?
@@ -23,7 +22,6 @@ final class AgentJob {
     private var buffer = Data()
     private var finished = false
     let options: Options
-    let startedAt = Date()
 
     init(_ options: Options) {
         self.options = options
@@ -34,13 +32,10 @@ final class AgentJob {
     static func commandLine(_ o: Options) -> [String] {
         switch o.agent {
         case "codex":
-            return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-C", o.cwd,
-                    (o.systemPrompt.map { $0 + "\n\n" } ?? "") + o.prompt]
+            return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-C", o.cwd, o.prompt]
         default:
-            var a = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-                     "--no-session-persistence", "--permission-mode", "dontAsk", "--tools", o.tools]
-            if let s = o.systemPrompt { a += ["--append-system-prompt", s] }
-            return a + ["--", o.prompt]
+            return ["claude", "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+                    "--no-session-persistence", "--permission-mode", "dontAsk", "--tools", o.tools, "--", o.prompt]
         }
     }
 

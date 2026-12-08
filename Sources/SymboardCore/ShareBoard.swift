@@ -89,18 +89,13 @@ public struct ShareBoard: Codable, Equatable, Sendable {
         var hiddenTeams = Set<UUID>()
         for team in ws.teams {
             let members = ws.nodes.filter { $0.teamID == team.id }
-            guard let first = members.first else { continue }
-            var minX = first.frame.x, minY = first.frame.y, maxX = first.frame.x + first.frame.w, maxY = first.frame.y + first.frame.h
-            for m in members {
-                minX = min(minX, m.frame.x); minY = min(minY, m.frame.y)
-                maxX = max(maxX, m.frame.x + m.frame.w); maxY = max(maxY, m.frame.y + m.frame.h)
-            }
+            guard let b = Rect.bounds(members.map(\.frame)) else { continue }
             let collapsed = team.collapsed ?? false
             if collapsed { hiddenTeams.insert(team.id) }
             // 앱(CanvasView.layoutGroups)과 같은 크기.
             let frame = collapsed
-                ? Rect(x: minX - groupPad, y: minY - groupPad - groupHeader, w: 320, h: groupHeader + 52)
-                : Rect(x: minX - groupPad, y: minY - groupPad - groupHeader, w: maxX - minX + groupPad * 2, h: maxY - minY + groupPad * 2 + groupHeader)
+                ? Rect(x: b.x - groupPad, y: b.y - groupPad - groupHeader, w: 320, h: groupHeader + 52)
+                : Rect(x: b.x - groupPad, y: b.y - groupPad - groupHeader, w: b.w + groupPad * 2, h: b.h + groupPad * 2 + groupHeader)
             let body = Rect(x: frame.x, y: frame.y + groupHeader, w: frame.w, h: frame.h - groupHeader)
             groupFrame[team.id] = (frame, body, collapsed)
             groups.append(Group(id: team.id.uuidString, name: team.name, colorHex: team.colorHex, collapsed: collapsed,

@@ -78,6 +78,15 @@ import Testing
         #expect(bytes(8, cmd: true) == nil)                 // Cmd+C
         #expect(bytes(0, cmd: true) == nil)                 // Cmd+A
     }
+
+    @Test func shiftEnterIsNewline() {
+        #expect(bytes(36, shift: true) == [0x1b, 0x0d])
+        #expect(bytes(76, shift: true) == [0x1b, 0x0d])     // 키패드 Enter
+        #expect(bytes(36) == nil)                           // 그냥 Enter 는 보내기
+        #expect(bytes(36, opt: true) == nil)                // Option+Enter 는 SwiftTerm(Meta) 그대로
+        #expect(bytes(36, cmd: true, shift: true) == nil)
+        #expect(bytes(36, ctrl: true, shift: true) == nil)
+    }
 }
 
 @Suite struct ConsoleOrderTests {
@@ -243,17 +252,6 @@ import Testing
         let shell = LaunchPlanner.plan(for: TerminalSpec(agent: .shell, cwd: "/tmp"), nodeID: UUID(), statusFile: "/tmp/s", profile: nil,
                                        claudeSessionExists: false, defaultShell: "/bin/zsh", claudeExtraArgs: extra)
         #expect(!shell.command.contains("--mcp-config"))
-    }
-
-    @Test func settingDefaultsOnAndTurnsOff() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let prefs = Prefs(directory: dir)
-        #expect(BoardTools.enabled(prefs))
-        BoardTools.setEnabled(false, prefs)
-        #expect(!BoardTools.enabled(prefs))
-        BoardTools.setEnabled(true, prefs)
-        #expect(BoardTools.enabled(prefs))
     }
 
     @Test func stdioServerAnswersHandshakeListAndCall() throws {

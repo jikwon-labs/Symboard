@@ -86,29 +86,24 @@ public enum Handoff {
 
     /// codex 세션 기록(jsonl)에서 사람이 마지막으로 친 글. 환경 정보·AGENTS.md 도 user 로 들어오므로 거른다.
     public static func codexLastPrompt(jsonl: String) -> String? {
-        for line in jsonl.split(separator: "\n").reversed() {
-            guard line.contains("\"user\"") else { continue }
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  obj["type"] as? String == "response_item",
-                  let p = obj["payload"] as? [String: Any], p["type"] as? String == "message",
-                  p["role"] as? String == "user", let blocks = p["content"] as? [[String: Any]] else { continue }
-            let text = blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
-            if isTypedPrompt(text) { return text }
-        }
-        return nil
+        codexLast(role: "user", in: jsonl, marker: "\"user\"", accept: isTypedPrompt)
     }
 
     /// codex 세션 기록(jsonl)에서 마지막 assistant 글.
     public static func codexLastReply(jsonl: String) -> String? {
-        // 끝에서부터 처음 만나는 assistant 글.
+        codexLast(role: "assistant", in: jsonl, marker: "assistant") { !$0.isEmpty }
+    }
+
+    /// 끝에서부터 role 의 메시지 글 중 처음 accept 를 통과하는 것. marker 가 없는 줄은 풀지 않고 건너뛴다.
+    private static func codexLast(role: String, in jsonl: String, marker: String, accept: (String) -> Bool) -> String? {
         for line in jsonl.split(separator: "\n").reversed() {
-            guard line.contains("assistant") else { continue }
+            guard line.contains(marker) else { continue }
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   obj["type"] as? String == "response_item",
                   let p = obj["payload"] as? [String: Any], p["type"] as? String == "message",
-                  p["role"] as? String == "assistant", let blocks = p["content"] as? [[String: Any]] else { continue }
+                  p["role"] as? String == role, let blocks = p["content"] as? [[String: Any]] else { continue }
             let text = blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
-            if !text.isEmpty { return text }
+            if accept(text) { return text }
         }
         return nil
     }

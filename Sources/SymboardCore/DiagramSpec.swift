@@ -152,11 +152,8 @@ public struct DiagramSpec: Codable, Equatable, Sendable {
         }
         var groupRects: [String: Rect] = [:]
         for g in groups ?? [] {
-            let rs = nodes.filter { $0.group == g.id }.compactMap { result[$0.id] }
-            guard !rs.isEmpty else { continue }
-            let minX = rs.map(\.x).min()!, minY = rs.map(\.y).min()!
-            let maxX = rs.map { $0.x + $0.w }.max()!, maxY = rs.map { $0.y + $0.h }.max()!
-            groupRects[g.id] = Rect(x: minX - 28, y: minY - 52, w: maxX - minX + 56, h: maxY - minY + 80)
+            guard let b = Rect.bounds(nodes.filter { $0.group == g.id }.compactMap { result[$0.id] }) else { continue }
+            groupRects[g.id] = Rect(x: b.x - 28, y: b.y - 52, w: b.w + 56, h: b.h + 80)
         }
         return Layout(nodes: result, groups: groupRects, title: Point(x: origin.x, y: origin.y - 10))
     }

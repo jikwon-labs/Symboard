@@ -3,12 +3,6 @@ import Testing
 @testable import SymboardCore
 
 @Suite struct UpdateCheckTests {
-    func prefs() throws -> Prefs {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return Prefs(directory: dir)
-    }
-
     @Test func versionOrder() {
         #expect(UpdateCheck.isNewer("v0.2.0", than: "0.1.0"))
         #expect(UpdateCheck.isNewer("0.1.10", than: "0.1.9"))
@@ -31,7 +25,7 @@ import Testing
     }
 
     @Test func oncePerDayAndCached() throws {
-        let p = try prefs()
+        let p = tempPrefs()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(UpdateCheck.isDue(p, now: now))
         UpdateCheck.store(.init(version: "9.0.0", url: UpdateCheck.releasesPage), p, now: now)
@@ -46,7 +40,7 @@ import Testing
     }
 
     @Test func promptsOncePerVersion() throws {
-        let p = try prefs()
+        let p = tempPrefs()
         #expect(UpdateCheck.pendingPrompt(p, current: "0.1.0") == nil)
         UpdateCheck.store(.init(version: "0.2.0", url: UpdateCheck.releasesPage), p)
         let r = try #require(UpdateCheck.pendingPrompt(p, current: "0.1.0"))
@@ -76,7 +70,7 @@ import Testing
     }
 
     @Test func cachesAssetAndReadsOldFormat() throws {
-        let p = try prefs()
+        let p = tempPrefs()
         let zip = URL(string: "https://github.com/x/Symboard.zip")!
         UpdateCheck.store(.init(version: "0.7.0", url: UpdateCheck.releasesPage, asset: zip), p)
         #expect(UpdateCheck.cached(p)?.asset == zip)

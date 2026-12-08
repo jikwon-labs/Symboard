@@ -40,14 +40,10 @@ public enum CanvasLayout {
     /// frames 를 모두 담는 사각형이 safe 안에 있으면 nil. 아니면 그 사각형 가운데로 화면을 옮길 중심과 배율.
     /// 배율은 지금보다 키우지 않고, 사각형이 safe 에 margin 을 두고 들어갈 만큼만 줄인다.
     public static func reveal(_ frames: [Rect], in safe: Rect, magnification: Double, margin: Double = 40) -> (center: Point, zoom: Double)? {
-        guard let first = frames.first else { return nil }
-        var minX = first.x, minY = first.y, maxX = first.x + first.w, maxY = first.y + first.h
-        for f in frames.dropFirst() {
-            minX = min(minX, f.x); minY = min(minY, f.y); maxX = max(maxX, f.x + f.w); maxY = max(maxY, f.y + f.h)
-        }
-        if minX >= safe.x, minY >= safe.y, maxX <= safe.x + safe.w, maxY <= safe.y + safe.h { return nil }
-        let fit = min(safe.w / (maxX - minX + margin * 2), safe.h / (maxY - minY + margin * 2))
-        return (Point(x: (minX + maxX) / 2, y: (minY + maxY) / 2), magnification * min(1, fit))
+        guard let b = Rect.bounds(frames) else { return nil }
+        if b.x >= safe.x, b.y >= safe.y, b.maxX <= safe.maxX, b.maxY <= safe.maxY { return nil }
+        let fit = min(safe.w / (b.w + margin * 2), safe.h / (b.h + margin * 2))
+        return (Point(x: (b.x + b.maxX) / 2, y: (b.y + b.maxY) / 2), magnification * min(1, fit))
     }
 
     /// 보드 위에서 새 노드가 피해야 할 사각형들. 팀에 든 노드는 그룹 프레임(여백·머리 포함) 하나로, 나머지는 노드 하나씩.
@@ -57,17 +53,11 @@ public enum CanvasLayout {
         let teamIDs = Set(teams.map(\.id))
         for n in nodes where n.teamID == nil || !teamIDs.contains(n.teamID!) { out.append(n.frame) }
         for t in teams {
-            let members = nodes.filter { $0.teamID == t.id }
-            guard let first = members.first else { continue }
-            var minX = first.frame.x, minY = first.frame.y, maxX = first.frame.x + first.frame.w, maxY = first.frame.y + first.frame.h
-            for m in members.dropFirst() {
-                minX = min(minX, m.frame.x); minY = min(minY, m.frame.y)
-                maxX = max(maxX, m.frame.x + m.frame.w); maxY = max(maxY, m.frame.y + m.frame.h)
-            }
+            guard let b = Rect.bounds(nodes.lazy.filter { $0.teamID == t.id }.map(\.frame)) else { continue }
             if t.collapsed ?? false {
-                out.append(Rect(x: minX - pad, y: minY - pad - head, w: 320, h: head + 52))
+                out.append(Rect(x: b.x - pad, y: b.y - pad - head, w: 320, h: head + 52))
             } else {
-                out.append(Rect(x: minX - pad, y: minY - pad - head, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 + head))
+                out.append(Rect(x: b.x - pad, y: b.y - pad - head, w: b.w + pad * 2, h: b.h + pad * 2 + head))
             }
         }
         return out
@@ -83,9 +73,7 @@ public enum CanvasLayout {
         guard let ref = reference ?? obstacles.last else { return nil }
         let clearance = 24.0
         func blockers(_ f: Rect) -> [Rect] {
-            obstacles.filter { o in
-                f.x < o.x + o.w + clearance && o.x < f.x + f.w + clearance && f.y < o.y + o.h + clearance && o.y < f.y + f.h + clearance
-            }
+            obstacles.filter { f.overlaps($0, gap: clearance) }
         }
         // 기준 노드에서 왼쪽으로, 사이가 joinGap 이하인 것만 따라가며 줄의 왼쪽 끝을 찾는다.
         var rowLeft = ref.x
@@ -121,9 +109,6 @@ public enum CanvasLayout {
     public static func sideSlot(w: Double, h: Double, reference ref: Rect, obstacles: [Rect], own: [Rect] = [],
                                 gap: Double = 40, perRow: Int = 5) -> Rect {
         let clearance = 24.0
-        func overlaps(_ a: Rect, _ o: Rect) -> Bool {
-            a.x < o.x + o.w + clearance && o.x < a.x + a.w + clearance && a.y < o.y + o.h + clearance && o.y < a.y + a.h + clearance
-        }
         func contains(_ o: Rect, _ r: Rect) -> Bool { o.x <= r.x && o.y <= r.y && o.x + o.w >= r.x + r.w && o.y + o.h >= r.y + r.h }
         // 그룹 상자처럼 자기 하위 콘솔을 품은 장애물은 자기 것으로 본다.
         let foreign = obstacles.filter { o in o != ref && !own.contains { contains(o, $0) } }
@@ -137,8 +122,8 @@ public enum CanvasLayout {
                 func probe(_ x: Double, _ open: inout Bool) -> Rect? {
                     guard open else { return nil }
                     let f = Rect(x: x, y: y, w: w, h: h)
-                    if foreign.contains(where: { overlaps(f, $0) }) { open = false; return nil }
-                    return own.contains(where: { overlaps(f, $0) }) ? nil : f
+                    if foreign.contains(where: { f.overlaps($0, gap: clearance) }) { open = false; return nil }
+                    return own.contains(where: { f.overlaps($0, gap: clearance) }) ? nil : f
                 }
                 if row > 0 {
                     var center = true
@@ -157,42 +142,11 @@ public enum CanvasLayout {
         return nearestFree(Rect(x: ref.x, y: y, w: w, h: h), avoiding: obstacles)
     }
 
-    /// reference 바로 아래 줄에서 왼쪽(reference 왼쪽 끝)부터 오른쪽으로 빈 칸을 찾는다. 줄이 차면 그 아래 줄로.
-    /// 줄은 reference 의 몫(같은 줄 오른쪽 이웃 앞까지, 이웃이 없으면 maxRowWidth)만 쓴다.
-    /// 나란히 선 lead 들이 각자 일을 맡기면, 한쪽 콘솔이 이웃 lead 밑으로 들어가 선이 엇갈렸다.
-    public static func belowSlot(w: Double, h: Double, reference ref: Rect, obstacles: [Rect],
-                                 gap: Double = 40, maxRowWidth: Double = 2100) -> Rect {
-        let clearance = 24.0
-        func blockers(_ f: Rect) -> [Rect] {
-            obstacles.filter { o in
-                f.x < o.x + o.w + clearance && o.x < f.x + f.w + clearance && f.y < o.y + o.h + clearance && o.y < f.y + f.h + clearance
-            }
-        }
-        let neighbor = obstacles.filter { $0.x >= ref.x + ref.w && $0.y < ref.y + ref.h && ref.y < $0.y + $0.h }.map(\.x).min()
-        let laneRight = min(ref.x + maxRowWidth, neighbor.map { $0 - gap } ?? .infinity)
-        var y = ref.y + ref.h + gap
-        for _ in 0..<12 {
-            var x = ref.x, tries = 0
-            while x == ref.x || x + w <= laneRight, tries < 30 {
-                let f = Rect(x: x, y: y, w: w, h: h)
-                let b = blockers(f)
-                if b.isEmpty { return f }
-                x = (b.map { $0.x + $0.w }.max() ?? x) + gap
-                tries += 1
-            }
-            let row = obstacles.filter { $0.y < y + h && y < $0.y + $0.h }
-            y = (row.map { $0.y + $0.h }.max() ?? (y + h)) + gap
-        }
-        return nearestFree(Rect(x: ref.x, y: y, w: w, h: h), avoiding: obstacles)
-    }
-
     /// frame 이 obstacles 와 (gap 만큼 띄워서) 겹치지 않는 가장 가까운 자리. 겹치지 않으면 그대로.
     /// 후보는 원래 x·y 와 각 장애물의 네 변에 gap 을 두고 붙인 x·y 의 조합이라, 장애물 사이 틈도 찾는다.
     public static func nearestFree(_ frame: Rect, avoiding obstacles: [Rect], gap: Double = 24) -> Rect {
         func hits(_ f: Rect) -> Bool {
-            obstacles.contains { o in
-                f.x < o.x + o.w + gap && o.x < f.x + f.w + gap && f.y < o.y + o.h + gap && o.y < f.y + f.h + gap
-            }
+            obstacles.contains { f.overlaps($0, gap: gap) }
         }
         guard hits(frame) else { return frame }
         var xs = [frame.x], ys = [frame.y]

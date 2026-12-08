@@ -1,7 +1,7 @@
 import AppKit
 import SymboardCore
 
-/// 톱니 단추로 여는 설정 창(7차). 지금은 Terminal 칸 하나: 영문 글꼴, 한글 글꼴, 크기, 미리보기.
+/// 톱니 단추로 여는 설정 창(7차): 일반, 터미널 글꼴, 에이전트.
 /// 고르는 즉시 떠 있는 모든 콘솔에 적용하고 prefs.json 에 남긴다(따로 저장 단추 없음).
 @MainActor
 final class SettingsWindowController: NSWindowController {
@@ -15,7 +15,6 @@ final class SettingsWindowController: NSWindowController {
     private let preview = NSTextField(labelWithString: TerminalFontSetting.previewText)
     /// 8차 3번: claude 가 보드에 콘솔을 띄우는 도구를 붙일지.
     private let boardTools = NSButton(checkboxWithTitle: L("Let agents open consoles on the board"), target: nil, action: nil)
-    /// 9차 5번: 에이전트가 이어 띄울 수 있는 단계와 연 콘솔 수. 넘으면 아래 확인 띠로 묻는다.
     /// 10차: 화면 모드·언어.
     private let appearance = NSPopUpButton()
     /// 새 버전 알림(하루 한 번 GitHub 최신 릴리스 확인).
@@ -38,10 +37,24 @@ final class SettingsWindowController: NSWindowController {
     private let archiveMinutes = NSPopUpButton()
     private let keepConsoles = NSButton(checkboxWithTitle: L("Keep consoles running after quitting"), target: nil, action: nil)
     private let language = NSPopUpButton()
+    /// 9차 5번: 에이전트가 이어 띄울 수 있는 단계와 연 콘솔 수. 넘으면 아래 확인 띠로 묻는다.
     private let maxDepth = NSPopUpButton()
     private let maxOpened = NSPopUpButton()
     private static let systemLatin = "System Mono (SF Mono)"
     private static let systemHangul = "System default (Apple SD Gothic Neo)"
+
+    /// 켜고 끄는 설정: 체크 상자, 글(영어 원문), 읽기, 쓰기.
+    private var toggles: [(button: NSButton, title: String, get: (Prefs) -> Bool, set: (Bool, Prefs) -> Void)] {
+        [(updates, "Check for updates", UpdateCheck.enabled, UpdateCheck.setEnabled),
+         (confirmQuit, "Ask before quitting", UIPrefs.confirmQuit, UIPrefs.setConfirmQuit),
+         (askResume, "Ask before resuming last conversations", UIPrefs.askResume, UIPrefs.setAskResume),
+         (autoOpenLinks, "Open links claude shows in a linked web tile", ConsoleWebLinks.autoOpen, ConsoleWebLinks.setAutoOpen),
+         (keepConsoles, "Keep consoles running after quitting", KeepConsolesPrefs.enabled, KeepConsolesPrefs.setEnabled),
+         (boardTools, "Let agents open consoles on the board", BoardTools.enabled, BoardTools.setEnabled),
+         (leadDelegates, "The console you talk to hands work to new consoles", BoardTools.leadDelegates, BoardTools.setLeadDelegates),
+         (reportToLead, "Tell the lead when a console it opened finishes", WorkerReport.enabled, WorkerReport.setEnabled),
+         (autoArchive, "Archive finished consoles automatically", ConsoleArchive.autoEnabled, ConsoleArchive.setAutoEnabled)]
+    }
 
     init() {
         let w = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 840), styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -79,9 +92,7 @@ final class SettingsWindowController: NSWindowController {
 
     private func build() {
         guard let content = window?.contentView else { return }
-        let generalHeader = NSTextField(labelWithString: L("GENERAL"))
-        generalHeader.font = .systemFont(ofSize: 11, weight: .semibold)
-        generalHeader.textColor = Theme.textDim
+        let generalHeader = sectionHeader(L("GENERAL"))
         for m in AppearanceMode.allCases {
             appearance.addItem(withTitle: L(Self.appearanceTitles[m]!))
             appearance.lastItem?.representedObject = m.rawValue
@@ -99,32 +110,16 @@ final class SettingsWindowController: NSWindowController {
         general.column(at: 0).xPlacement = .trailing
         general.rowAlignment = .firstBaseline
         appearance.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        updates.title = L("Check for updates")
-        updates.target = self
-        updates.action = #selector(updatesChanged)
-        updates.setAccessibilityLabel(L("Check for updates"))
-        (updates.cell as? NSButtonCell)?.attributedTitle = NSAttributedString(string: updates.title, attributes: [.foregroundColor: Theme.text, .font: NSFont.systemFont(ofSize: 13)])
-        for (b, title, sel) in [(confirmQuit, "Ask before quitting", #selector(confirmQuitChanged)),
-                                (askResume, "Ask before resuming last conversations", #selector(askResumeChanged)),
-                                (autoOpenLinks, "Open links claude shows in a linked web tile", #selector(autoOpenLinksChanged)),
-                                (leadDelegates, "The console you talk to hands work to new consoles", #selector(leadDelegatesChanged)),
-                                (reportToLead, "Tell the lead when a console it opened finishes", #selector(reportToLeadChanged)),
-                                (autoArchive, "Archive finished consoles automatically", #selector(autoArchiveChanged))] {
-            b.title = L(title)
-            b.target = self
-            b.action = sel
-            b.setAccessibilityLabel(L(title))
-            (b.cell as? NSButtonCell)?.attributedTitle = NSAttributedString(string: b.title, attributes: [.foregroundColor: Theme.text, .font: NSFont.systemFont(ofSize: 13)])
+        for t in toggles {
+            t.button.title = L(t.title)
+            t.button.target = self
+            t.button.action = #selector(toggled(_:))
+            t.button.setAccessibilityLabel(L(t.title))
+            (t.button.cell as? NSButtonCell)?.attributedTitle = NSAttributedString(string: t.button.title, attributes: [.foregroundColor: Theme.text, .font: NSFont.systemFont(ofSize: 13)])
         }
-        let leadNote = NSTextField(wrappingLabelWithString: L("A console you open keeps the conversation and splits work into goals, opening one console per goal below it. Consoles opened by agents do their goal themselves. Applies to consoles started after the change."))
-        leadNote.font = .systemFont(ofSize: 11)
-        leadNote.textColor = Theme.textDim
-        let reportNote = NSTextField(wrappingLabelWithString: L("When a console opened by an agent finishes, Symboard types a one-line notice into the console that opened it once that console is free, and shows a notice at the top right."))
-        reportNote.font = .systemFont(ofSize: 11)
-        reportNote.textColor = Theme.textDim
-        let updatesNote = NSTextField(wrappingLabelWithString: L("Once a day, asks GitHub for the latest release and shows a pill when a newer version is out. Nothing is downloaded until you choose to install it."))
-        updatesNote.font = .systemFont(ofSize: 11)
-        updatesNote.textColor = Theme.textDim
+        let leadNote = noteLabel(L("A console you open keeps the conversation and splits work into goals, opening one console per goal below it. Consoles opened by agents do their goal themselves. Applies to consoles started after the change."))
+        let reportNote = noteLabel(L("When a console opened by an agent finishes, Symboard types a one-line notice into the console that opened it once that console is free, and shows a notice at the top right."))
+        let updatesNote = noteLabel(L("Once a day, asks GitHub for the latest release and shows a pill when a newer version is out. Nothing is downloaded until you choose to install it."))
         checkNow.title = L("Check Now")
         checkNow.bezelStyle = .rounded
         checkNow.controlSize = .small
@@ -140,18 +135,9 @@ final class SettingsWindowController: NSWindowController {
         checkRow.alignment = .centerY
         checkRow.spacing = 10
         language.widthAnchor.constraint(equalToConstant: 200).isActive = true
-        keepConsoles.title = L("Keep consoles running after quitting")
-        keepConsoles.target = self
-        keepConsoles.action = #selector(keepConsolesChanged)
-        keepConsoles.setAccessibilityLabel(L("Keep consoles running after quitting"))
-        (keepConsoles.cell as? NSButtonCell)?.attributedTitle = NSAttributedString(string: keepConsoles.title, attributes: [.foregroundColor: Theme.text, .font: NSFont.systemFont(ofSize: 13)])
-        let keepNote = NSTextField(wrappingLabelWithString: L("Consoles keep working in the background when Symboard quits or updates, and come back when you open it again. Takes effect on next launch."))
-        keepNote.font = .systemFont(ofSize: 11)
-        keepNote.textColor = Theme.textDim
+        let keepNote = noteLabel(L("Consoles keep working in the background when Symboard quits or updates, and come back when you open it again. Takes effect on next launch."))
 
-        let header = NSTextField(labelWithString: L("TERMINAL"))
-        header.font = .systemFont(ofSize: 11, weight: .semibold)
-        header.textColor = Theme.textDim
+        let header = sectionHeader(L("TERMINAL"))
 
         latin.addItem(withTitle: Self.systemLatin)
         latin.menu?.addItem(.separator())
@@ -213,17 +199,8 @@ final class SettingsWindowController: NSWindowController {
         note.font = .systemFont(ofSize: 11)
         note.textColor = Theme.textDim
 
-        let agentsHeader = NSTextField(labelWithString: L("AGENTS"))
-        agentsHeader.font = .systemFont(ofSize: 11, weight: .semibold)
-        agentsHeader.textColor = Theme.textDim
-        boardTools.title = L("Let agents open consoles on the board")
-        boardTools.target = self
-        boardTools.action = #selector(boardToolsChanged)
-        boardTools.setAccessibilityLabel(L("Let agents open consoles on the board"))
-        (boardTools.cell as? NSButtonCell)?.attributedTitle = NSAttributedString(string: boardTools.title, attributes: [.foregroundColor: Theme.text, .font: NSFont.systemFont(ofSize: 13)])
-        let agentsNote = NSTextField(wrappingLabelWithString: L("Claude and Codex consoles get Symboard tools to open, hand off to, message, read and close consoles, and to add notes and diagrams. Applies to consoles started after the change."))
-        agentsNote.font = .systemFont(ofSize: 11)
-        agentsNote.textColor = Theme.textDim
+        let agentsHeader = sectionHeader(L("AGENTS"))
+        let agentsNote = noteLabel(L("Claude and Codex consoles get Symboard tools to open, hand off to, message, read and close consoles, and to add notes and diagrams. Applies to consoles started after the change."))
 
         for (p, name) in [(maxDepth, "Max chain steps"), (maxOpened, "Max consoles opened by agents")] {
             for n in AgentLimits.choices { p.addItem(withTitle: "\(n)"); p.lastItem?.tag = n }
@@ -239,9 +216,7 @@ final class SettingsWindowController: NSWindowController {
         archiveRow.orientation = .horizontal
         archiveRow.spacing = 8
         archiveRow.alignment = .firstBaseline
-        let archiveNote = NSTextField(wrappingLabelWithString: L("A console opened by an agent that finished its goal and was left alone this long is stopped and shrunk to a card with its last report. Unarchive reopens the same conversation. Consoles you opened are never archived automatically."))
-        archiveNote.font = .systemFont(ofSize: 11)
-        archiveNote.textColor = Theme.textDim
+        let archiveNote = noteLabel(L("A console opened by an agent that finished its goal and was left alone this long is stopped and shrunk to a card with its last report. Unarchive reopens the same conversation. Consoles you opened are never archived automatically."))
         let limits = NSGridView(views: [
             [label(L("Max chain steps")), maxDepth],
             [label(L("Max consoles opened by agents")), maxOpened],
@@ -249,9 +224,7 @@ final class SettingsWindowController: NSWindowController {
         limits.rowSpacing = 8
         limits.columnSpacing = 12
         limits.rowAlignment = .firstBaseline
-        let limitsNote = NSTextField(wrappingLabelWithString: L("Past a limit, Symboard asks you before an agent opens another console."))
-        limitsNote.font = .systemFont(ofSize: 11)
-        limitsNote.textColor = Theme.textDim
+        let limitsNote = noteLabel(L("Past a limit, Symboard asks you before an agent opens another console."))
 
         let stack = NSStackView(views: [generalHeader, general, checkRow, updatesNote, confirmQuit, askResume, autoOpenLinks, keepConsoles, keepNote, header, grid, previewBox, note, agentsHeader, boardTools, agentsNote, leadDelegates, leadNote, reportToLead, reportNote, archiveRow, archiveNote, limits, limitsNote])
         stack.setCustomSpacing(4, after: confirmQuit)
@@ -268,19 +241,28 @@ final class SettingsWindowController: NSWindowController {
             stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
-            previewBox.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            agentsNote.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            updatesNote.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            keepNote.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            limitsNote.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            leadNote.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            reportNote.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            archiveNote.widthAnchor.constraint(equalTo: stack.widthAnchor),
             previewBox.heightAnchor.constraint(equalToConstant: 44),
             preview.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor, constant: 12),
             preview.trailingAnchor.constraint(lessThanOrEqualTo: previewBox.trailingAnchor, constant: -12),
             preview.centerYAnchor.constraint(equalTo: previewBox.centerYAnchor),
-        ])
+        ] + [previewBox, agentsNote, updatesNote, keepNote, limitsNote, leadNote, reportNote, archiveNote].map {
+            $0.widthAnchor.constraint(equalTo: stack.widthAnchor)
+        })
+    }
+
+    private func sectionHeader(_ s: String) -> NSTextField {
+        let l = NSTextField(labelWithString: s)
+        l.font = .systemFont(ofSize: 11, weight: .semibold)
+        l.textColor = Theme.textDim
+        return l
+    }
+
+    /// 설정 아래 작은 설명(줄바꿈).
+    private func noteLabel(_ s: String) -> NSTextField {
+        let l = NSTextField(wrappingLabelWithString: s)
+        l.font = .systemFont(ofSize: 11)
+        l.textColor = Theme.textDim
+        return l
     }
 
     private func label(_ s: String) -> NSTextField {
@@ -305,17 +287,9 @@ final class SettingsWindowController: NSWindowController {
         size.selectItem(withTag: Int(s.size))
         selectLineHeight(s.lineHeight)
         preview.font = TerminalFont.make(s)
-        boardTools.state = BoardTools.enabled(Prefs.shared) ? .on : .off
-        updates.state = UpdateCheck.enabled(Prefs.shared) ? .on : .off
-        confirmQuit.state = UIPrefs.confirmQuit(Prefs.shared) ? .on : .off
-        askResume.state = UIPrefs.askResume(Prefs.shared) ? .on : .off
-        autoOpenLinks.state = ConsoleWebLinks.autoOpen(Prefs.shared) ? .on : .off
-        leadDelegates.state = BoardTools.leadDelegates(Prefs.shared) ? .on : .off
-        reportToLead.state = WorkerReport.enabled(Prefs.shared) ? .on : .off
-        autoArchive.state = ConsoleArchive.autoEnabled(Prefs.shared) ? .on : .off
+        for t in toggles { t.button.state = t.get(Prefs.shared) ? .on : .off }
         archiveMinutes.selectItem(withTag: ConsoleArchive.minutes(Prefs.shared))
         archiveMinutes.isEnabled = autoArchive.state == .on
-        keepConsoles.state = KeepConsolesPrefs.enabled(Prefs.shared) ? .on : .off
         appearance.selectItem(at: AppearanceMode.allCases.firstIndex(of: UIPrefs.appearance(Prefs.shared)) ?? 0)
         language.selectItem(at: LanguageMode.allCases.firstIndex(of: UIPrefs.language(Prefs.shared)) ?? 0)
         maxDepth.selectItem(withTag: AgentLimits.maxDepth(Prefs.shared))
@@ -343,9 +317,11 @@ final class SettingsWindowController: NSWindowController {
         if sender === maxDepth { AgentLimits.setMaxDepth(n, Prefs.shared) } else { AgentLimits.setMaxOpened(n, Prefs.shared) }
     }
 
-    @objc private func updatesChanged() {
-        UpdateCheck.setEnabled(updates.state == .on, Prefs.shared)
-        (NSApp.delegate as? AppDelegate)?.windowController?.updates.settingChanged()
+    @objc private func toggled(_ sender: NSButton) {
+        guard let t = toggles.first(where: { $0.button === sender }) else { return }
+        t.set(sender.state == .on, Prefs.shared)
+        if sender === updates { (NSApp.delegate as? AppDelegate)?.windowController?.updates.settingChanged() }
+        if sender === autoArchive { archiveMinutes.isEnabled = sender.state == .on }
     }
 
     @objc private func checkNowClicked() {
@@ -363,27 +339,7 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
-    @objc private func confirmQuitChanged() { UIPrefs.setConfirmQuit(confirmQuit.state == .on, Prefs.shared) }
-
-    @objc private func askResumeChanged() { UIPrefs.setAskResume(askResume.state == .on, Prefs.shared) }
-    @objc private func autoOpenLinksChanged() { ConsoleWebLinks.setAutoOpen(autoOpenLinks.state == .on, Prefs.shared) }
-
-    @objc private func leadDelegatesChanged() { BoardTools.setLeadDelegates(leadDelegates.state == .on, Prefs.shared) }
-
-    @objc private func autoArchiveChanged() {
-        ConsoleArchive.setAutoEnabled(autoArchive.state == .on, Prefs.shared)
-        archiveMinutes.isEnabled = autoArchive.state == .on
-    }
     @objc private func archiveMinutesChanged() { ConsoleArchive.setMinutes(archiveMinutes.selectedTag(), Prefs.shared) }
-    @objc private func reportToLeadChanged() { WorkerReport.setEnabled(reportToLead.state == .on, Prefs.shared) }
-
-    @objc private func keepConsolesChanged() {
-        KeepConsolesPrefs.setEnabled(keepConsoles.state == .on, Prefs.shared)
-    }
-
-    @objc private func boardToolsChanged() {
-        BoardTools.setEnabled(boardTools.state == .on, Prefs.shared)
-    }
 
     @objc private func changed() {
         let l = latin.indexOfSelectedItem <= 0 ? "" : latin.titleOfSelectedItem ?? ""

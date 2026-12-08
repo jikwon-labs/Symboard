@@ -477,3 +477,12 @@
 - 이제 이 셋은 `BoardText` 로 그린다. 두 번 눌러 고치는 동안(`NodeBox.editing`, NodeView.setEditing 이 켜고 끈다)만 TextEditor 를 띄우고, 평소에는 같은 글꼴·정렬·줄 간격의 Text 를 NSTextView 와 같은 자리(양옆 5pt)에 그린다. 넘치는 글은 TextEditor 를 맨 위로 둔 것처럼 잘라 보인다.
 - 고치기 시작할 때 SwiftUI 가 TextEditor 를 아직 만들지 않았으면 다음 프레임에 다시 찾아 초점을 준다(길어야 10프레임).
 - 패널·모달 안의 TextEditor(메모리·루프·스튜디오)는 캔버스 배율 밖이고 수가 적어 그대로 두었다.
+
+## 안 쓰는 코드와 중복을 걷어냄(코드 정리)
+
+- 기능은 그대로 두고 지웠다. 안 쓰는 코드는 periphery(컴파일러 색인 기준)로 뽑고 grep 으로 다시 확인했다.
+- 지운 화면: 옛 메모리 사이드 패널(`MemoryPanelView`·`MemoryModel`, 메모리는 모달로 옮겨졌다)과 옛 계정 패널(`ProfilesPanelView`, AccountsPopover 로 바뀌었다). drive.sh 의 `memory` 명령은 지운 패널을 거치던 것이라 함께 지웠다.
+- 지운 조사 도구: `SYMBOARD_CURSORLOG` 커서 기록(7차 조사가 끝났다, `TextCursor` 는 남김), `scripts/input/inputsrc.swift`. `SYMBOARD_LAGLOG`(README 에 있음)·`SYMBOARD_KEYLOG`·cursorStats 는 남겼다.
+- 테스트만 부르던 함수(`belowSlot`·`pendingMention`·`requestLine` 등)는 지우고, 앱이 쓰는 쪽을 검사하도록 테스트를 옮겼다. 앱이 더 이상 쓰지 않는 동작(belowSlot)의 테스트는 지웠다.
+- 합친 것: 유닉스 소켓 주소 묶기 4곳 → `UnixSocket`, 사각형 겹침·감싸는 상자 10여 곳 → `Rect.overlaps`·`Rect.bounds`, 사용량 확인 두 클래스 → `CLIProbe`, 설정 창 켜고 끄기 9개 → 표 하나.
+- 남긴 것: 옛 Studio 창(Tools 메뉴, 약 540줄)은 새 스튜디오 패널에 없는 글 다이어그램 탭이 있어 기능을 지우는 일이라 두었다. 옛 저장 데이터 호환 코드(칸반 cards, Projects.inferPath)도 두었다.

@@ -174,10 +174,7 @@ struct MemoryModalView: View {
                     }
                 }
                 .frame(maxWidth: 780, maxHeight: 640)
-                .background(RoundedRectangle(cornerRadius: 18).fill(Color.symSurface))
-                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.symBorder))
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .shadow(color: .black.opacity(0.6), radius: 30, y: 10)
+                .modalCard()
                 .padding(.horizontal, 120).padding(.vertical, 70)
             }
             .environment(\.locale, Locale(identifier: "en_US"))
@@ -434,8 +431,6 @@ final class MemoryCardContent: NodeContent {
     init(node: BoardNode, model: AppModel) {
         host = CanvasHostingView(rootView: MemoryCardView(model: model, repo: node.text).localized())
     }
-
-    func sync(node: BoardNode) {}
 }
 
 struct MemoryCardView: View {

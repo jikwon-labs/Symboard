@@ -13,12 +13,17 @@ public enum ConsoleImageLinks {
     /// - 백틱·따옴표·괄호·끝 문장 부호, `file://`, 마크다운 링크의 `[글](`, 줄 끝 `:12` 같은 줄 번호는 뗀다.
     /// - `/` 나 `~/` 로 시작하는 절대 경로만. `~` 는 home 으로 바꾼다. 파일이 실제로 있는지는 부르는 쪽이 본다.
     public static func path(at index: Int, in line: String, home: String = NSHomeDirectory()) -> String? {
+        word(at: index, in: line).flatMap { imagePath($0, home: home) }
+    }
+
+    /// index 번째 글자를 품은 공백 없는 덩어리. 범위 밖이거나 공백이면 nil.
+    static func word(at index: Int, in line: String) -> String? {
         let chars = Array(line)
         guard index >= 0, index < chars.count, !chars[index].isWhitespace else { return nil }
         var lo = index, hi = index
         while lo > 0, !chars[lo - 1].isWhitespace { lo -= 1 }
         while hi + 1 < chars.count, !chars[hi + 1].isWhitespace { hi += 1 }
-        return imagePath(String(chars[lo...hi]), home: home)
+        return String(chars[lo...hi])
     }
 
     /// 덩어리 하나를 그림 파일 경로로 다듬는다. 아니면 nil.

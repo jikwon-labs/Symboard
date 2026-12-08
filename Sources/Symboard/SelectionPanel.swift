@@ -219,6 +219,14 @@ struct SelectionPanel: View {
 extension View {
     /// 단추용: 마우스를 올리면 보이는 설명 + 접근성 이름. SwiftUI 단추 이름은 접근성 도구에 따라 안 읽히는 일이 있어,
     /// 같은 자리에 이름 붙은 AppKit 단추 대역(AccessibilityPressProxy)을 겹치고 원래 단추는 접근성에서 숨긴다.
+    /// 보드 위에 뜨는 큰 모달 카드(미션 맵·루프·메모리·스튜디오).
+    func modalCard() -> some View {
+        background(RoundedRectangle(cornerRadius: 18).fill(Color.symSurface))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.symBorder))
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .shadow(color: .black.opacity(0.6), radius: 30, y: 10)
+    }
+
     func tip(_ text: String) -> some View {
         help(text).accessibilityHidden(true).overlay(AccessibilityPressProxy(label: text))
     }

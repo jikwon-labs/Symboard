@@ -29,10 +29,7 @@ extension WebLinkOpener {
             reveal(same.id, in: wsID)
             return
         }
-        let dir = model.store.directory.appendingPathComponent("images", isDirectory: true)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let copy = dir.appendingPathComponent("console-\(UUID().uuidString.prefix(8))-\(source.lastPathComponent)")
-        guard (try? fm.copyItem(at: source, to: copy)) != nil else {
+        guard let copy = model.copyImage(source, prefix: "console") else {
             controller.chrome.flash(L("Could not copy the image"))
             return
         }

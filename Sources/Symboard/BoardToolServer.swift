@@ -18,10 +18,13 @@ final class BoardToolServer: @unchecked Sendable {
     }
 
     /// 앱 번들(또는 빌드 폴더) 안 stdio MCP 서버. 없으면 nil(도구를 붙이지 않는다).
-    static var serverExecutable: String? {
-        guard let dir = Bundle.main.executableURL?.deletingLastPathComponent() else { return nil }
-        let p = dir.appendingPathComponent("symboard-mcp").path
-        return FileManager.default.isExecutableFile(atPath: p) ? p : nil
+    static var serverExecutable: String? { sibling("symboard-mcp")?.path }
+
+    /// 앱 실행 파일과 같은 폴더의 실행 파일. 없으면 nil.
+    static func sibling(_ name: String) -> URL? {
+        guard let u = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent(name),
+              FileManager.default.isExecutableFile(atPath: u.path) else { return nil }
+        return u
     }
 
     func start() {
@@ -30,18 +33,7 @@ final class BoardToolServer: @unchecked Sendable {
         unlink(socketPath)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return }
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(socketPath.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { close(fd); return }
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            for (i, b) in bytes.enumerated() { raw[i] = b }
-            raw[bytes.count] = 0
-        }
-        let bound = withUnsafePointer(to: &addr) { p in
-            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-        }
-        guard bound == 0, listen(fd, 16) == 0 else { close(fd); return }
+        guard UnixSocket.bind(fd, socketPath), listen(fd, 16) == 0 else { close(fd); return }
         chmod(socketPath, 0o600)
         fdLock.lock(); listenFD = fd; stopped = false; fdLock.unlock()
         let t = Thread { [weak self] in self?.acceptLoop(fd) }

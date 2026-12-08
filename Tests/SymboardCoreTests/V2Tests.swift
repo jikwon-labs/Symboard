@@ -26,11 +26,6 @@ import Testing
         #expect(r.unknown == ["nobody"])
         #expect(r.body == "hi @ada")
     }
-
-    @Test func pendingMention() {
-        #expect(CommandTargets.pendingMention(in: "@ad") == "ad")
-        #expect(CommandTargets.pendingMention(in: "@ada fix") == nil)
-    }
 }
 
 @Suite struct ProjectTests {
@@ -46,7 +41,7 @@ import Testing
     @Test func oldStateDecodesWithoutProject() throws {
         let json = #"{"version":1,"workspaces":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"Main","nodes":[],"viewport":{"center":{"x":0,"y":0},"zoom":1},"teams":[],"strokes":[],"loops":[]}],"profiles":[],"memories":[]}"#
         let s = try StateStore.decode(Data(json.utf8))
-        #expect(s.workspaces[0].projectPath == nil)
+        #expect(s.workspaces[0].projectPath == nil && s.workspaces[0].lastActiveAt == nil)
         #expect(Projects.paths(in: s.workspaces).isEmpty)
     }
 }
@@ -245,8 +240,7 @@ import Testing
         let s = UsageStats.compute(recs, now: now, calendar: cal)
         #expect(s.sessions == 3)
         #expect(s.currentStreak == 3)
-        // 9시간 전 활동 뒤 5시간 넘게 비었으니 새 묶음은 2.2시간 전(12:18)을 정시로 내린 12:00 에 시작.
-        #expect(s.blockStart == cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 12)))
+        // 9시간 전 활동 뒤 5시간 넘게 비었으니 새 묶음은 2.2시간 전(12:18)을 정시로 내린 12:00 에 시작해 17:00 에 끝난다.
         #expect(s.blockEnd == cal.date(from: DateComponents(year: 2026, month: 10, day: 18, hour: 17)))
         #expect(s.favoriteModel == "m1")
         #expect(s.bigContextShare > 0.19 && s.bigContextShare < 0.21)

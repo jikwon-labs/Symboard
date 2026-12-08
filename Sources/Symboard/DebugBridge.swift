@@ -127,18 +127,7 @@ final class DebugBridge {
                 let part = cmd["part"] as? String ?? "header"
                 let local = part == "resize" ? NSPoint(x: nv.frame.maxX - 6, y: nv.frame.maxY - 6)
                                              : NSPoint(x: nv.frame.minX + 60, y: nv.frame.minY + 10)
-                let dx = cmd["dx"] as? Double ?? 0, dy = cmd["dy"] as? Double ?? 0
-                let steps = 5
-                for i in 0...(steps + 1) {
-                    let t = Double(min(i, steps)) / Double(steps)
-                    let p = canvas.convert(NSPoint(x: local.x + dx * t, y: local.y + dy * t), to: nil)
-                    let type: NSEvent.EventType = i == 0 ? .leftMouseDown : (i == steps + 1 ? .leftMouseUp : .leftMouseDragged)
-                    if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                  windowNumber: controller.window?.windowNumber ?? 0, context: nil,
-                                                  eventNumber: 0, clickCount: 1, pressure: 1) {
-                        controller.window?.sendEvent(e)
-                    }
-                }
+                press(along: dragPoints(on: canvas, from: local, dx: cmd["dx"] as? Double ?? 0, dy: cmd["dy"] as? Double ?? 0))
                 log.append("drag \(part)")
             } else { log.append("drag: no node") }
         case "team":
@@ -218,20 +207,6 @@ final class DebugBridge {
             model.profiles.add(name: cmd["name"] as? String ?? "P", agent: AgentKind(rawValue: cmd["agent"] as? String ?? "claude") ?? .claude,
                                folder: cmd["folder"] as? String ?? "/tmp/symprofile")
             log.append("profile added")
-        case "memory":
-            // 메모를 만들고(선택) 지정 노드를 고른 뒤 Send 버튼과 같은 경로로 보낸다.
-            let mem = model.memory
-            mem.scope = cmd["repo"] as? String
-            if let title = cmd["title"] as? String {
-                mem.add()
-                if let id = mem.editingID { mem.update(id, title: title, body: cmd["body"] as? String ?? "") }
-                mem.editingID = nil
-            }
-            if let n = node(cmd) {
-                controller.currentCanvas?.select(n.id)
-                if cmd["send"] as? Bool == true, let first = mem.notes.last { mem.send(first, to: n.id) }
-            }
-            log.append("memory \(mem.note)")
         case "nodeMenu":
             // 노드 본문 메뉴 항목을 제목으로 실행한다.
             if let n = node(cmd), let nv = controller.currentCanvas?.nodeViews[n.id],
@@ -246,15 +221,7 @@ final class DebugBridge {
         case "stroke":
             // 캔버스 좌표 점들을 따라 마우스를 끈다. 펜이 켜져 있으면 보드나 이미지 노드 위에 그려진다.
             if let canvas = controller.currentCanvas, let pts = cmd["points"] as? [[Double]], pts.count > 1, pts.allSatisfy({ $0.count >= 2 }) {
-                for (i, q) in pts.enumerated() {
-                    let p = canvas.convert(CanvasGeometry.viewPoint(Point(x: q[0], y: q[1])), to: nil)
-                    let type: NSEvent.EventType = i == 0 ? .leftMouseDown : (i == pts.count - 1 ? .leftMouseUp : .leftMouseDragged)
-                    if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                  windowNumber: controller.window?.windowNumber ?? 0, context: nil,
-                                                  eventNumber: 0, clickCount: 1, pressure: 1) {
-                        controller.window?.sendEvent(e)
-                    }
-                }
+                press(along: pts.map { canvas.convert(CanvasGeometry.viewPoint(Point(x: $0[0], y: $0[1])), to: nil) })
                 log.append("stroke \(pts.count)")
             }
         case "windowID":
@@ -291,10 +258,7 @@ final class DebugBridge {
                 let x = cmd["x"] as? Double ?? 0, y = cmd["y"] as? Double ?? 0
                 let p = NSPoint(x: x, y: (w.contentView?.bounds.height ?? w.frame.height) - y)
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                    if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                  windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
-                        w.sendEvent(e)
-                    }
+                    if let e = mouseEvent(type, at: p, in: w) { w.sendEvent(e) }
                 }
                 let hit = w.contentView?.hitTest(p)
                 log.append("click \(w.title) hit=\(hit.map { String(describing: type(of: $0)) } ?? "nil")")
@@ -419,9 +383,7 @@ final class DebugBridge {
                 let p = canvas.convert(CanvasGeometry.viewPoint(Point(x: cmd["x"] as? Double ?? 0, y: cmd["y"] as? Double ?? 0)), to: nil)
                 let kinds: [NSEvent.EventType] = (cmd["click"] as? Bool ?? false) ? [.leftMouseDown, .leftMouseUp] : [.mouseMoved]
                 for type in kinds {
-                    if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                  windowNumber: controller.window?.windowNumber ?? 0, context: nil,
-                                                  eventNumber: 0, clickCount: 1, pressure: 1) {
+                    if let e = mouseEvent(type, at: p, in: controller.window) {
                         if type == .mouseMoved { canvas.mouseMoved(with: e) } else { controller.window?.sendEvent(e) }
                     }
                 }
@@ -453,16 +415,7 @@ final class DebugBridge {
             if let t = cmd["team"] as? Int, model.selectedWorkspace.teams.indices.contains(t), let canvas = controller.currentCanvas,
                let g = canvas.groupViews[model.selectedWorkspace.teams[t].id] {
                 let local = NSPoint(x: g.frame.minX + 30, y: g.frame.minY + 14)
-                let dx = cmd["dx"] as? Double ?? 0, dy = cmd["dy"] as? Double ?? 0
-                for i in 0...6 {
-                    let tt = Double(min(i, 5)) / 5
-                    let p = canvas.convert(NSPoint(x: local.x + dx * tt, y: local.y + dy * tt), to: nil)
-                    let type: NSEvent.EventType = i == 0 ? .leftMouseDown : (i == 6 ? .leftMouseUp : .leftMouseDragged)
-                    if let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                  windowNumber: controller.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
-                        controller.window?.sendEvent(e)
-                    }
-                }
+                press(along: dragPoints(on: canvas, from: local, dx: cmd["dx"] as? Double ?? 0, dy: cmd["dy"] as? Double ?? 0))
                 let hp = canvas.convert(local, to: nil)
                 let hit = controller.window?.contentView?.hitTest(controller.window!.contentView!.convert(hp, from: nil))
                 log.append("dragGroup hit=\(hit.map { String(describing: type(of: $0)) } ?? "nil") frame=\(g.frame)")
@@ -701,6 +654,28 @@ final class DebugBridge {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             self?.run(list, index: index + 1, log: log)
+        }
+    }
+
+    /// 창 좌표 p 의 마우스 이벤트.
+    private func mouseEvent(_ type: NSEvent.EventType, at p: NSPoint, in w: NSWindow?) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: w?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+    }
+
+    /// 창 좌표 점들을 따라 누르기 → 끌기 → 놓기를 주 창에 넣는다.
+    private func press(along points: [NSPoint]) {
+        for (i, p) in points.enumerated() {
+            let type: NSEvent.EventType = i == 0 ? .leftMouseDown : (i == points.count - 1 ? .leftMouseUp : .leftMouseDragged)
+            if let e = mouseEvent(type, at: p, in: controller.window) { controller.window?.sendEvent(e) }
+        }
+    }
+
+    /// canvas 의 local 에서 (dx, dy) 만큼 다섯 걸음으로 끄는 점들(창 좌표). 놓기는 끝점에서 한 번 더.
+    private func dragPoints(on canvas: NSView, from local: NSPoint, dx: Double, dy: Double) -> [NSPoint] {
+        (0...6).map { i in
+            let t = Double(min(i, 5)) / 5
+            return canvas.convert(NSPoint(x: local.x + dx * t, y: local.y + dy * t), to: nil)
         }
     }
 

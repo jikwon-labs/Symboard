@@ -129,7 +129,7 @@ private struct NewTerminalView: View {
                     ForEach(NewTerminalState.agents, id: \.self) { a in
                         Button { state.agent = a; focus = nil } label: { AgentCard(agent: a, on: state.agent == a) }
                             .buttonStyle(.plain)
-                            .axName(name(a))
+                            .axName(Self.name(a))
                     }
                 }
             }
@@ -210,7 +210,7 @@ private struct NewTerminalView: View {
                 .stroke(focus == focused ? Color.symAccent.opacity(0.7) : Color.symBorder, lineWidth: 1))
     }
 
-    private func name(_ a: AgentKind) -> String {
+    fileprivate static func name(_ a: AgentKind) -> String {
         switch a {
         case .claude: return "Claude Code"
         case .codex: return "Codex"
@@ -250,12 +250,12 @@ private struct NewTerminalView: View {
 
         var body: some View {
             VStack(spacing: 7) {
-                Text(glyph)
+                Text(badge.glyph)
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.white)
                     .frame(width: 30, height: 30)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(hex: colorHex)))
-                Text(title)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(hex: badge.colorHex)))
+                Text(NewTerminalView.name(agent))
                     .font(.system(size: 12, weight: on ? .semibold : .regular))
                     .foregroundStyle(on ? Color.symText : Color.symText.opacity(0.8))
                     .lineLimit(1)
@@ -269,46 +269,11 @@ private struct NewTerminalView: View {
             .contentShape(Rectangle())
         }
 
-        private var title: String {
-            switch agent {
-            case .claude: return "Claude Code"
-            case .codex: return "Codex"
-            case .shell: return L("Shell")
-            case .custom: return L("Other program")
-            }
-        }
-
-        private var glyph: String {
-            switch agent {
-            case .claude: return "C"
-            case .codex: return "X"
-            case .shell: return ">_"
-            case .custom: return "..."
-            }
-        }
-
-        private var colorHex: String {
-            switch agent {
-            case .claude: return "#E8704A"
-            case .codex: return "#6C7BFF"
-            case .shell: return "#9A938C"
-            case .custom: return "#5E5852"
-            }
+        /// 배지 글자·색은 에이전트 고르기 팝오버(AgentCatalog)와 같게. 다른 프로그램만 따로.
+        private var badge: (glyph: String, colorHex: String) {
+            if agent == .custom { return ("...", "#5E5852") }
+            let c = AgentCatalog.choice(for: TerminalSpec(agent: agent, cwd: ""))
+            return (c.glyph, c.colorHex)
         }
     }
-}
-
-final class ClosureButton: NSButton {
-    private var handler: (() -> Void)?
-
-    convenience init(title: String, handler: @escaping () -> Void) {
-        self.init(frame: .zero)
-        self.title = title
-        self.bezelStyle = .rounded
-        self.handler = handler
-        target = self
-        action = #selector(fire)
-    }
-
-    @objc private func fire() { handler?() }
 }

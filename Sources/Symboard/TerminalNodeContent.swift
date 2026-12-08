@@ -46,8 +46,6 @@ final class TerminalNodeContent: NSObject, NodeContent {
 
     private var resumeObserver: NSObjectProtocol?
 
-    func sync(node: BoardNode) {}
-
     func menuItems() -> [NSMenuItem] {
         [ClosureMenuItem(title: L("Restart Process")) { [weak self] in self?.restart() },
          ClosureMenuItem(title: L("Hand Off To...")) { [weak self] in
@@ -100,8 +98,6 @@ final class TerminalNodeContent: NSObject, NodeContent {
         item.submenu = sub
         return [item]
     }
-
-    func teardown() {}
 
     @objc private func restart() {
         exitBanner.isHidden = true

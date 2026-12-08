@@ -29,7 +29,6 @@ public struct StatusTracker: Sendable {
     public private(set) var lastOutput: Date?
     public private(set) var lastInput: Date?
     public private(set) var hookState: HookState?
-    public private(set) var hookUpdatedAt: Date?
     public private(set) var exited = false
     public let startedAt: Date
 
@@ -58,9 +57,8 @@ public struct StatusTracker: Sendable {
     /// 사용자가 그 노드를 봤다(선택·초점·Go to). Done 표시를 푼다.
     public mutating func acknowledge() { finishedUnseen = false }
     public mutating func noteExit() { exited = true }
-    public mutating func noteHook(_ state: HookState, at date: Date = Date()) {
+    public mutating func noteHook(_ state: HookState) {
         hookState = state
-        hookUpdatedAt = date
         if state == .exited { exited = true }
     }
 

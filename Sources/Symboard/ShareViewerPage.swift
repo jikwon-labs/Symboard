@@ -39,7 +39,6 @@ enum ShareViewerPage {
   html, body { margin:0; height:100%; overflow:hidden; background:var(--canvas); color:var(--text);
     font:13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; -webkit-font-smoothing:antialiased; }
   .hand { font-family:"Chalkboard SE", "ChalkboardSE-Regular", Noteworthy, "Marker Felt", "Comic Sans MS", cursive; }
-  .mono { font-family:ui-monospace, "SF Mono", Menlo, Monaco, monospace; }
 
   #viewport { position:fixed; inset:0; overflow:hidden; touch-action:none; cursor:grab; }
   #viewport.panning { cursor:grabbing; }
@@ -58,7 +57,6 @@ enum ShareViewerPage {
   .sdot { width:7px; height:7px; border-radius:50%; margin-right:6px; flex:none; }
   .ntitle { font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; flex:0 1 auto; min-width:10px; }
   .nrole { font-size:11px; color:var(--dim); margin-left:6px; overflow:hidden; text-overflow:ellipsis; flex:1 1 auto; min-width:0; }
-  .spacer { flex:1 1 auto; }
   .pill { height:16px; border-radius:8px; display:flex; align-items:center; padding:0 7px 0 7px; gap:4px; flex:none; margin-left:6px;
     font:700 9px ui-monospace, Menlo, monospace; letter-spacing:.8px; }
   .pill i { width:5px; height:5px; border-radius:50%; display:block; }

@@ -138,10 +138,6 @@ enum Theme {
         }
         return .systemFont(ofSize: size)
     }
-
-    static func mono(size: CGFloat, weight: NSFont.Weight = .medium) -> NSFont {
-        .monospacedSystemFont(ofSize: size, weight: weight)
-    }
 }
 
 extension Color {

@@ -26,11 +26,11 @@ import Testing
     }
 
     @Test func parsesRequestLineOnlyWhenHeadIsComplete() {
-        #expect(ShareLink.requestLine(Data("GET /v/abc HTTP/1.1\r\nHost: x\r\n".utf8)) == nil)
-        let line = ShareLink.requestLine(Data("GET /v/abc HTTP/1.1\r\nHost: x\r\n\r\n".utf8))
+        #expect(ShareLink.requestHead(Data("GET /v/abc HTTP/1.1\r\nHost: x\r\n".utf8)) == nil)
+        let line = ShareLink.requestHead(Data("GET /v/abc HTTP/1.1\r\nHost: x\r\n\r\n".utf8))
         #expect(line?.method == "GET")
         #expect(line?.path == "/v/abc")
-        #expect(ShareLink.requestLine(Data("garbage\r\n\r\n".utf8)) == nil)
+        #expect(ShareLink.requestHead(Data("garbage\r\n\r\n".utf8)) == nil)
     }
 
     @Test func ranksLanBeforeTailscaleAndDropsLoopback() {

@@ -42,13 +42,7 @@ public struct CommandTargets: Equatable, Sendable {
             }
             sawTarget = true
             name = name.trimmingCharacters(in: CharacterSet(charactersIn: ",:")).lowercased()
-            let hits: [UUID]
-            if name == "all" {
-                hits = candidates.map(\.id)
-            } else {
-                let byName = candidates.filter { $0.name.lowercased() == name }.map(\.id)
-                hits = byName.isEmpty ? candidates.filter { $0.team?.lowercased() == name }.map(\.id) : byName
-            }
+            let hits = resolve(name, in: candidates)
             if hits.isEmpty { unknown.append(name) }
             for h in hits where !ids.contains(h) { ids.append(h) }
         }
@@ -72,18 +66,20 @@ public struct CommandTargets: Equatable, Sendable {
         public init(deliveries: [Delivery], missingBody: [String]) { self.deliveries = deliveries; self.missingBody = missingBody }
     }
 
+    /// @이름 하나가 가리키는 노드들: all 이면 전부, 이름이 같은 노드, 없으면 그 이름의 팀.
+    static func resolve(_ raw: String, in candidates: [Candidate]) -> [UUID] {
+        let name = raw.lowercased()
+        if name == "all" { return candidates.map(\.id) }
+        let byName = candidates.filter { $0.name.lowercased() == name }.map(\.id)
+        return byName.isEmpty ? candidates.filter { $0.team?.lowercased() == name }.map(\.id) : byName
+    }
+
     /// 글이 알려진 @이름으로 시작하지 않으면 nil(예전 `parse` 로: 고른 콘솔에 보내기·모르는 이름 알림).
     public static func split(_ input: String, candidates: [Candidate]) -> Split? {
         let names = ["all"] + candidates.map(\.name) + candidates.compactMap(\.team)
         let ns = input as NSString
         let ranges = Mention.targets(in: input, names: names)
         guard !ranges.isEmpty else { return nil }
-        func resolve(_ raw: String) -> [UUID] {
-            let name = raw.lowercased()
-            if name == "all" { return candidates.map(\.id) }
-            let byName = candidates.filter { $0.name.lowercased() == name }.map(\.id)
-            return byName.isEmpty ? candidates.filter { $0.team?.lowercased() == name }.map(\.id) : byName
-        }
         var deliveries: [Delivery] = []
         var pending: [String] = []
         for (k, r) in ranges.enumerated() {
@@ -95,17 +91,11 @@ public struct CommandTargets: Equatable, Sendable {
             let body = start < end ? ns.substring(with: NSRange(location: start, length: end - start)).trimmingCharacters(in: .whitespacesAndNewlines) : ""
             guard !body.isEmpty else { continue }
             var ids: [UUID] = []
-            for n in pending { for id in resolve(n) where !ids.contains(id) { ids.append(id) } }
+            for n in pending { for id in resolve(n, in: candidates) where !ids.contains(id) { ids.append(id) } }
             deliveries.append(Delivery(names: pending, nodeIDs: ids, body: body))
             pending = []
         }
         return Split(deliveries: deliveries, missingBody: pending)
-    }
-
-    /// 입력 끝에서 쓰고 있는 @ 토큰(자동 완성용). 없으면 nil.
-    public static func pendingMention(in input: String) -> String? {
-        guard let last = input.split(separator: " ", omittingEmptySubsequences: false).last, last.hasPrefix("@") else { return nil }
-        return String(last.dropFirst())
     }
 }
 

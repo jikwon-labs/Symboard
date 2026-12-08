@@ -64,10 +64,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     private let panelContainer = NSView()
     private var homeHost: NSView!
     private var missionHost: NSView?
-    private var missionObserver: Any?
-    private var loopsObserver: Any?
-    private var studioObserver: Any?
-    private var memObserver: Any?
+    /// 화면 층·모달 구독(창이 살아 있는 동안).
+    private var subs = Set<AnyCancellable>()
     private var canvases: [UUID: CanvasView] = [:]
     private var shownWorkspaceID: UUID?
     private var observers: [NSObjectProtocol] = []
@@ -98,7 +96,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         _ = model.loops
         buildUI()
         observe()
-        CursorWatch.start(window: window)
         TextCursor.install()
         DispatchQueue.main.async { [weak self] in self?.model.usage.refresh() }
         _ = updates
@@ -128,11 +125,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                 self.refreshGit()
             }
         }
-        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.refreshGit()
-                self?.refreshUsageIfStale()
-            }
+        on(NSApplication.didBecomeActiveNotification) { c, _ in
+            c.refreshGit()
+            c.refreshUsageIfStale()
+        }
+    }
+
+    /// 알림을 주 스레드에서 받는다(창이 살아 있는 동안).
+    private func on(_ name: Notification.Name, object: Any? = nil, _ run: @escaping (MainWindowController, Notification) -> Void) {
+        observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { if let self { run(self, note) } }
         })
     }
 
@@ -155,18 +157,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         return h
     }
 
+    /// v 를 content 네 변에 붙인다.
+    private func pin(_ v: NSView, to content: NSView) {
+        v.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            v.topAnchor.constraint(equalTo: content.topAnchor),
+            v.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            v.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            v.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+        ])
+    }
+
+    /// 창 전체를 덮는 SwiftUI 층(홈·미션 맵·모달). 처음엔 숨겨 둔다.
+    private func cover<V: View>(_ root: V, in content: NSView, above: NSView? = nil) -> NSView {
+        let h = HiddenAwareHostingView(rootView: root.localized())
+        h.sizingOptions = []
+        h.isHidden = true
+        if let above { content.addSubview(h, positioned: .above, relativeTo: above) } else { content.addSubview(h) }
+        pin(h, to: content)
+        return h
+    }
+
     private func buildUI() {
         guard let content = window?.contentView else { return }
         content.wantsLayer = true
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(scrollView)
-
-        let home = HiddenAwareHostingView(rootView: HomeHost(model: model, chrome: chrome, c: self).localized())
-        home.translatesAutoresizingMaskIntoConstraints = false
-        home.sizingOptions = []
-        home.isHidden = true
-        homeHost = home
-        content.addSubview(home)
+        pin(scrollView, to: content)
+        homeHost = cover(HomeHost(model: model, chrome: chrome, c: self), in: content)
 
         sidePanel.model = model
         sidePanel.onFocusNode = { [weak self] id in self?.focus(nodeID: id) }
@@ -200,106 +217,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         let resume = host(ResumeToast(chrome: chrome, c: self))
         let workerDone = host(WorkerDoneToasts(chrome: chrome, c: self))
         for v in [topLeft, topRight, left, right, bottom, branch, zoom, hint, selection, resume, workerDone] as [NSView] { content.addSubview(v) }
-        let mission = HiddenAwareHostingView(rootView: MissionHost(model: model, chrome: chrome, c: self).localized())
-        mission.translatesAutoresizingMaskIntoConstraints = false
-        mission.sizingOptions = []
-        mission.isHidden = true
-        missionHost = mission
-        content.addSubview(mission)
-        NSLayoutConstraint.activate([
-            mission.topAnchor.constraint(equalTo: content.topAnchor),
-            mission.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            mission.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            mission.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
-        missionObserver = chrome.$missionOpen.sink { [weak self] open in self?.missionHost?.isHidden = !open }
+        missionHost = cover(MissionHost(model: model, chrome: chrome, c: self), in: content)
+        chrome.$missionOpen.sink { [weak self] open in self?.missionHost?.isHidden = !open }.store(in: &subs)
         // 스튜디오 패널은 보드 위, 위쪽·아래 막대보다는 아래에 둔다.
-        let studioHost = HiddenAwareHostingView(rootView: StudioOverlay(studio: studioState, c: self).localized())
+        let studioHost = cover(StudioOverlay(studio: studioState, c: self), in: content, above: homeHost)
         studioHostView = studioHost
-        studioHost.translatesAutoresizingMaskIntoConstraints = false
-        studioHost.sizingOptions = []
-        studioHost.isHidden = true
-        content.addSubview(studioHost, positioned: .above, relativeTo: homeHost)
-        NSLayoutConstraint.activate([
-            studioHost.topAnchor.constraint(equalTo: content.topAnchor),
-            studioHost.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            studioHost.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            studioHost.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
-        studioObserver = studioState.$kind.sink { k in studioHost.isHidden = k == nil }
-        let memHost = HiddenAwareHostingView(rootView: MemoryModalView(hub: memoryHub, model: model).localized())
-        memHost.translatesAutoresizingMaskIntoConstraints = false
-        memHost.sizingOptions = []
-        memHost.isHidden = true
-        content.addSubview(memHost)
-        NSLayoutConstraint.activate([
-            memHost.topAnchor.constraint(equalTo: content.topAnchor),
-            memHost.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            memHost.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            memHost.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
-        memObserver = memoryHub.$page.sink { p in memHost.isHidden = p == nil }
-        let loopsHost = HiddenAwareHostingView(rootView: LoopsHost(model: model, chrome: chrome, draft: loopDraft, c: self).localized())
-        loopsHost.translatesAutoresizingMaskIntoConstraints = false
-        loopsHost.sizingOptions = []
-        loopsHost.isHidden = true
-        content.addSubview(loopsHost)
-        NSLayoutConstraint.activate([
-            loopsHost.topAnchor.constraint(equalTo: content.topAnchor),
-            loopsHost.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            loopsHost.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            loopsHost.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
-        loopsObserver = chrome.$loopsPage.sink { page in loopsHost.isHidden = page == nil }
-        let promptHost = HiddenAwareHostingView(rootView: PromptEditorView(editor: promptEditor).localized())
-        promptHost.translatesAutoresizingMaskIntoConstraints = false
-        promptHost.sizingOptions = []
-        promptHost.isHidden = true
-        content.addSubview(promptHost)
-        NSLayoutConstraint.activate([
-            promptHost.topAnchor.constraint(equalTo: content.topAnchor),
-            promptHost.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            promptHost.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            promptHost.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
-        let keysHost = HiddenAwareHostingView(rootView: ShortcutsSheet(chrome: chrome).localized())
-        keysHost.translatesAutoresizingMaskIntoConstraints = false
-        keysHost.sizingOptions = []
-        keysHost.isHidden = true
-        content.addSubview(keysHost)
-        NSLayoutConstraint.activate([
-            keysHost.topAnchor.constraint(equalTo: content.topAnchor),
-            keysHost.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            keysHost.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            keysHost.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-        ])
-        shortcutsObserver = chrome.$shortcutsOpen.sink { open in keysHost.isHidden = !open }
-        promptObserver = promptEditor.$open.sink { [weak self] open in
+        studioState.$kind.sink { k in studioHost.isHidden = k == nil }.store(in: &subs)
+        let memHost = cover(MemoryModalView(hub: memoryHub, model: model), in: content)
+        memoryHub.$page.sink { p in memHost.isHidden = p == nil }.store(in: &subs)
+        let loopsHost = cover(LoopsHost(model: model, chrome: chrome, draft: loopDraft, c: self), in: content)
+        chrome.$loopsPage.sink { page in loopsHost.isHidden = page == nil }.store(in: &subs)
+        let promptHost = cover(PromptEditorView(editor: promptEditor), in: content)
+        let keysHost = cover(ShortcutsSheet(chrome: chrome), in: content)
+        chrome.$shortcutsOpen.sink { open in keysHost.isHidden = !open }.store(in: &subs)
+        promptEditor.$open.sink { [weak self] open in
             promptHost.isHidden = !open
             if !open { DispatchQueue.main.async { self?.promptEditorClosed() } }
-        }
+        }.store(in: &subs)
         // 안내 알약("Try @all …")은 모달·팝오버가 열려 있으면 숨긴다(팝오버 뒤로 비치지 않게).
-        overlayObserver = Publishers.MergeMany(chrome.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-                                               composer.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-                                               studioState.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-                                               memoryHub.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
-                                               diagrams.objectWillChange.map { _ in () }.eraseToAnyPublisher())
+        Publishers.MergeMany(chrome.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                             composer.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                             studioState.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                             memoryHub.objectWillChange.map { _ in () }.eraseToAnyPublisher(),
+                             diagrams.objectWillChange.map { _ in () }.eraseToAnyPublisher())
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] in self?.updateOverlayFlag() }
-        composerObserver = composer.$open.removeDuplicates().sink { [weak self] open in
+            .sink { [weak self] in self?.updateOverlayFlag() }.store(in: &subs)
+        composer.$open.removeDuplicates().sink { [weak self] open in
             DispatchQueue.main.async { self?.syncComposerPopover(open) }
-        }
+        }.store(in: &subs)
 
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: content.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            home.topAnchor.constraint(equalTo: content.topAnchor),
-            home.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            home.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            home.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-
             topLeft.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
             topLeft.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 84),
             topRight.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
@@ -341,8 +288,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     private var eventMonitor: Any?
     private var keyMonitor: Any?
     let promptEditor = PromptEditorModel()
-    private var promptObserver: AnyCancellable?
-    private var shortcutsObserver: AnyCancellable?
     /// 전체 화면 편집을 연 입력칸(닫으면 거기로 초점을 돌린다).
     private weak var promptOrigin: MentionTextField?
     private var flagsMonitor: Any?
@@ -478,43 +423,29 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                 return event
             }
         }
-        let nc = NotificationCenter.default
-        observers.append(nc.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.showConsoleNumbers([]) }
-        })
-        observers.append(nc.addObserver(forName: .workspacesChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.workspacesChanged() }
-        })
-        observers.append(nc.addObserver(forName: .nodesChanged, object: nil, queue: .main) { [weak self] note in
-            MainActor.assumeIsolated {
-                guard let id = note.object as? UUID else { return }
-                self?.canvases[id]?.reloadNodes()
-                self?.sidePanel.reload()
-            }
-        })
+        on(NSWindow.didResignKeyNotification, object: window) { c, _ in c.showConsoleNumbers([]) }
+        on(.workspacesChanged) { c, _ in c.workspacesChanged() }
+        on(.nodesChanged) { c, note in
+            guard let id = note.object as? UUID else { return }
+            c.canvases[id]?.reloadNodes()
+            c.sidePanel.reload()
+        }
         // 화면 모드가 바뀌면 캔버스(바탕·점)와 층에 그린 선·화살표를 다시 칠한다(10차).
-        observers.append(nc.addObserver(forName: Theme.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.window?.backgroundColor = Theme.canvas
-                for cv in self.canvases.values {
-                    cv.effectiveAppearance.performAsCurrentDrawingAppearance { cv.layoutLinks() }
-                    cv.needsDisplay = true
-                    cv.subviews.forEach { $0.needsDisplay = true }
-                    cv.invalidateTerminalSnapshots()
-                }
-                self.scheduleFreezePass()
+        on(Theme.didChange) { c, _ in
+            c.window?.backgroundColor = Theme.canvas
+            for cv in c.canvases.values {
+                cv.effectiveAppearance.performAsCurrentDrawingAppearance { cv.layoutLinks() }
+                cv.needsDisplay = true
+                cv.subviews.forEach { $0.needsDisplay = true }
+                cv.invalidateTerminalSnapshots()
             }
-        })
-        observers.append(nc.addObserver(forName: .statusTick, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refreshStatuses() }
-        })
-        observers.append(nc.addObserver(forName: .canvasDoubleClick, object: nil, queue: .main) { [weak self] note in
-            MainActor.assumeIsolated {
-                guard let p = note.userInfo?["point"] as? Point else { return }
-                self?.newTerminal(at: p)
-            }
-        })
+            c.scheduleFreezePass()
+        }
+        on(.statusTick) { c, _ in c.refreshStatuses() }
+        on(.canvasDoubleClick) { c, note in
+            guard let p = note.userInfo?["point"] as? Point else { return }
+            c.newTerminal(at: p)
+        }
         // 확대·축소하는 동안 보이는 터미널에 사진을 덮고 그리기를 멈춘다(성능 점검 2차). 멎으면 모든 보드를 풀어 한 번 그린다.
         scrollView.onZoomActivity = { [weak self] on in
             guard let self else { return }
@@ -524,9 +455,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
             self.scheduleFreezePass()
         }
         scrollView.contentView.postsBoundsChangedNotifications = true
-        observers.append(nc.addObserver(forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.viewportMoved() }
-        })
+        on(NSView.boundsDidChangeNotification, object: scrollView.contentView) { c, _ in c.viewportMoved() }
     }
 
     private var viewportWork: DispatchWorkItem?
@@ -769,7 +698,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         openProject(url.path)
     }
 
-    func closeProject() { goHome() }
 
     /// 홈 목록에서 프로젝트를 뺀다. 폴더는 지우지 않는다.
     func removeProject(_ path: String) {
@@ -929,7 +857,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         }
     }
 
-    func studioAddToBoard() { studioInsert() }
 
     /// 문서 스튜디오의 "보드로 보내기": DOCUMENT 카드.
     func placeDocumentCard(_ id: String) {
@@ -943,14 +870,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     func studioExportDocPDF(_ id: String) {
         let md = docStudio.url(for: id)
-        guard let w = window, FileManager.default.fileExists(atPath: md.path) else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = (Markdown.firstHeading((try? String(contentsOf: md, encoding: .utf8)) ?? "") ?? id) + ".pdf"
-        panel.beginSheetModal(for: w) { [weak self] r in
-            guard r == .OK, let out = panel.url else { return }
-            self?.exportPDF(markdown: md, to: out)
-        }
+        guard FileManager.default.fileExists(atPath: md.path) else { return }
+        exportCardPDF(md, name: Markdown.firstHeading((try? String(contentsOf: md, encoding: .utf8)) ?? "") ?? id)
     }
 
     func studioAddFolder() {
@@ -966,23 +887,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     /// 마크다운을 PDF 로. 저장 위치는 macOS 저장 시트로 고른다.
     func studioExportPDF() {
-        guard let md = studioState.selected, let w = window else { return }
+        guard let md = studioState.selected, window != nil else { return }
         studioState.save()
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = md.deletingPathExtension().lastPathComponent + ".pdf"
-        panel.beginSheetModal(for: w) { [weak self] r in
-            guard r == .OK, let out = panel.url, let self else { return }
-            self.exportPDF(markdown: md, to: out)
-        }
+        exportCardPDF(md)
     }
 
-    /// 보드 위 마크다운 카드의 PDF 단추. 저장 위치는 저장 시트로.
-    func exportCardPDF(_ md: URL) {
+    /// 보드 위 마크다운 카드의 PDF 단추. 저장 위치는 저장 시트로. name 이 없으면 파일 이름.
+    func exportCardPDF(_ md: URL, name: String? = nil) {
         guard let w = window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = md.deletingPathExtension().lastPathComponent + ".pdf"
+        panel.nameFieldStringValue = (name ?? md.deletingPathExtension().lastPathComponent) + ".pdf"
         panel.beginSheetModal(for: w) { [weak self] r in
             guard r == .OK, let out = panel.url, let self else { return }
             self.exportPDF(markdown: md, to: out)
@@ -1000,8 +915,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         }
     }
 
-
-    func openDiagram() { diagrams.open.toggle() }
 
     func showPanel(tab: String) {
         sidePanel.state.tab = tab
@@ -1133,13 +1046,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     /// 그룹 프레임 전체가 보이게 맞춘다.
     func zoomToTeam(_ id: UUID) {
-        let ms = model.selectedWorkspace.nodes.filter { $0.teamID == id }
-        guard !ms.isEmpty else { return }
-        let minX = ms.map(\.frame.x).min()!, minY = ms.map(\.frame.y).min()!
-        let maxX = ms.map { $0.frame.x + $0.frame.w }.max()!, maxY = ms.map { $0.frame.y + $0.frame.h }.max()!
+        guard let b = Rect.bounds(model.selectedWorkspace.nodes.filter { $0.teamID == id }.map(\.frame)) else { return }
         let size = scrollView.frame.size
-        let zoom = min((size.width - 200) / (maxX - minX + 80), (size.height - 240) / (maxY - minY + 80), 1.2)
-        scrollView.center(on: Point(x: (minX + maxX) / 2, y: (minY + maxY) / 2), zoom: zoom)
+        let zoom = min((size.width - 200) / (b.w + 80), (size.height - 240) / (b.h + 80), 1.2)
+        scrollView.center(on: Point(x: (b.x + b.maxX) / 2, y: (b.y + b.maxY) / 2), zoom: zoom)
     }
     func openSettings() { SettingsWindowController.shared.show(over: window) }
 
@@ -1771,8 +1681,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     /// 아래 막대 Group 단추 자리. 컴포저 팝오버가 여기에 붙는다.
     weak var composerAnchor: NSView?
     private var composerPopover: NSPopover?
-    private var composerObserver: Any?
-    private var overlayObserver: Any?
 
     private func updateOverlayFlag() {
         let c = chrome
@@ -1824,20 +1732,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     @discardableResult
     func launchTeam(specs: [TerminalSpec], teamName: String, roles: [String?], colorHex: String? = nil, stagger: Bool = false) -> Team {
+        // 시차를 두고 띄우는 동안 작업공간을 바꿔도 그룹이 있는 작업공간에 놓는다.
         let wsID = model.selectedWorkspace.id
         let color = colorHex ?? Composer.teamColors[model.selectedWorkspace.teams.count % Composer.teamColors.count]
         let team = Team(name: teamName, colorHex: color)
         model.mutateWorkspace(wsID) { $0.teams.append(team) }
         let frames = Composer.frames(count: specs.count, center: stagger ? freeSpotCenter(count: specs.count) : teamSlotCenter(count: specs.count),
                                      size: (w: 520, h: 330))
-        // 시차를 두고 띄우는 동안 작업공간을 바꿔도 그룹이 있는 작업공간에 놓는다.
-        let teamWorkspace = model.selectedWorkspace.id
         for (i, f) in frames.enumerated() {
             let role = i < roles.count ? roles[i] : nil
             let add = { [weak self] in
                 guard let self else { return }
                 self.addTerminal(spec: specs[i], at: Point(x: f.x, y: f.y), size: CGSize(width: f.w, height: f.h),
-                                 teamID: team.id, role: role, workspace: teamWorkspace)
+                                 teamID: team.id, role: role, workspace: wsID)
                 if i == frames.count - 1, !stagger { self.glideReveal(frames) }
             }
             if stagger && i > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.18 * Double(i), execute: add) } else { add() }
@@ -1870,14 +1777,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     }
 
     private func zoomToFitFrames(_ frames: [Rect]) {
-        let existing = model.selectedWorkspace.nodes.map(\.frame)
-        let all = existing + frames
-        guard !all.isEmpty else { return }
-        let minX = all.map(\.x).min()!, minY = all.map(\.y).min()!
-        let maxX = all.map { $0.x + $0.w }.max()!, maxY = all.map { $0.y + $0.h }.max()!
+        guard let b = Rect.bounds(model.selectedWorkspace.nodes.map(\.frame) + frames) else { return }
         let size = scrollView.frame.size
-        let zoom = min((size.width - 160) / (maxX - minX + 40), (size.height - 220) / (maxY - minY + 40), 1)
-        scrollView.center(on: Point(x: (minX + maxX) / 2, y: (minY + maxY) / 2), zoom: zoom)
+        let zoom = min((size.width - 160) / (b.w + 40), (size.height - 220) / (b.h + 40), 1)
+        scrollView.center(on: Point(x: (b.x + b.maxX) / 2, y: (b.y + b.maxY) / 2), zoom: zoom)
     }
 
     func addImageFromPanel() {
@@ -2098,12 +2001,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     /// 주어진 사각형들만 담게 화면을 부드럽게 맞춘다.
     func zoomToFit(frames: [Rect]) {
-        guard !frames.isEmpty else { return }
-        let minX = frames.map(\.x).min()!, minY = frames.map(\.y).min()!
-        let maxX = frames.map { $0.x + $0.w }.max()!, maxY = frames.map { $0.y + $0.h }.max()!
+        guard let b = Rect.bounds(frames) else { return }
         let size = scrollView.frame.size
-        let zoom = min((size.width - 160) / (maxX - minX + 40), (size.height - 220) / (maxY - minY + 40), 1)
-        scrollView.glide(to: Point(x: (minX + maxX) / 2, y: (minY + maxY) / 2 + 20 / max(zoom, 0.1)), zoom: zoom)
+        let zoom = min((size.width - 160) / (b.w + 40), (size.height - 220) / (b.h + 40), 1)
+        scrollView.glide(to: Point(x: (b.x + b.maxX) / 2, y: (b.y + b.maxY) / 2 + 20 / max(zoom, 0.1)), zoom: zoom)
     }
 }
 

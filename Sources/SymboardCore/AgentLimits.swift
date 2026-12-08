@@ -26,16 +26,20 @@ public enum AgentLimits {
 
     /// 콘솔의 단계. 위로 콘솔이 몇 개 있는지(카드 같은 콘솔 아닌 노드는 지나가기만 한다). 순환이 있어도 멈춘다.
     public static func depth(of id: UUID, links: [NodeLink], isConsole: (UUID) -> Bool) -> Int {
+        ancestors(of: id, links: links).filter(isConsole).count
+    }
+
+    /// spawned·handoff 선을 거슬러 올라간 노드들(가까운 것부터). 순환이 있어도 멈춘다.
+    static func ancestors(of id: UUID, links: [NodeLink]) -> [UUID] {
         var parent: [UUID: UUID] = [:]
         for l in links where chainStyles.contains(l.style ?? "") && parent[l.to] == nil { parent[l.to] = l.from }
-        var seen: Set<UUID> = [id]
-        var cur = id, n = 0
-        while let p = parent[cur], !seen.contains(p) {
-            seen.insert(p)
-            if isConsole(p) { n += 1 }
+        var seen: Set<UUID> = [id], out: [UUID] = []
+        var cur = id
+        while let p = parent[cur], seen.insert(p).inserted {
+            out.append(p)
             cur = p
         }
-        return n
+        return out
     }
 
     /// 에이전트가 연 콘솔 수.

@@ -358,8 +358,6 @@ final class DocumentCardContent: NodeContent {
         let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
         host = CanvasHostingView(rootView: DocumentCardView(text: text, agent: node.role ?? "claude", url: url).localized())
     }
-
-    func sync(node: BoardNode) {}
 }
 
 struct DocumentCardView: View {

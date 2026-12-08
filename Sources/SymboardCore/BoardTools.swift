@@ -300,18 +300,8 @@ public enum BoardBridge {
         defer { close(fd) }
         var tv = timeval(tv_sec: Int(timeout), tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let pathBytes = Array(socketPath.utf8)
-        guard pathBytes.count < MemoryLayout.size(ofValue: addr.sun_path) else { return ("Socket path too long", true) }
-        withUnsafeMutableBytes(of: &addr.sun_path) { raw in
-            for (i, b) in pathBytes.enumerated() { raw[i] = b }
-            raw[pathBytes.count] = 0
-        }
-        let ok = withUnsafePointer(to: &addr) { p in
-            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-        }
-        guard ok == 0 else { return ("Symboard is not running or board tools are off", true) }
+        guard UnixSocket.fits(socketPath) else { return ("Socket path too long", true) }
+        guard UnixSocket.connect(fd, socketPath) else { return ("Symboard is not running or board tools are off", true) }
         let body: [String: Any] = ["caller": caller, "tool": tool, "args": args]
         guard var data = try? JSONSerialization.data(withJSONObject: body) else { return ("Bad arguments", true) }
         data.append(0x0A)

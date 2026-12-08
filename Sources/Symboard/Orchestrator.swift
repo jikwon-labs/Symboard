@@ -20,8 +20,6 @@ final class OrchestratorContent: NodeContent {
         host = CanvasHostingView(rootView: OrchestratorView(nodeID: node.id, model: model, beat: .shared, chrome: c?.chrome ?? ChromeModel(), c: c)
             .localized())
     }
-
-    func sync(node: BoardNode) {}
 }
 
 struct OrchestratorView: View {

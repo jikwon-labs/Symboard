@@ -126,9 +126,9 @@ import Testing
         let t0 = Date(timeIntervalSince1970: 1000)
         var t = StatusTracker(usesHooks: true, idleAfter: 3, startedAt: t0)
         t.noteOutput(at: t0)
-        t.noteHook(.waiting, at: t0)
+        t.noteHook(.waiting)
         #expect(t.status(now: t0) == .waiting)
-        t.noteHook(.idle, at: t0)
+        t.noteHook(.idle)
         #expect(t.status(now: t0) == .idle)
     }
 }
@@ -339,10 +339,9 @@ import Testing
         let line = #"{"type":"assistant","timestamp":"2026-10-17T20:27:40.918Z","requestId":"r1","message":{"id":"m1","usage":{"input_tokens":2,"output_tokens":120,"cache_read_input_tokens":100,"cache_creation_input_tokens":50}}}"#
         let other = #"{"type":"assistant","timestamp":"2026-10-17T20:28:00.000Z","requestId":"r2","message":{"id":"m2","usage":{"input_tokens":3,"output_tokens":5}}}"#
         var seen = Set<String>()
-        let recs = UsageParser.claude(jsonl: [line, line, other].joined(separator: "\n"), fallbackDay: "x", seen: &seen)
+        let recs = UsageParser.claude(data: Data([line, line, other].joined(separator: "\n").utf8), fallbackDay: "x", seen: &seen)
         #expect(recs.count == 2)
-        let agg = UsageParser.aggregate(recs)
-        let total = agg.values.flatMap(\.values).reduce(TokenCounts(), +)
+        let total = recs.map(\.counts).reduce(TokenCounts(), +)
         #expect(total == TokenCounts(input: 5, output: 125, cacheRead: 100, cacheWrite: 50))
     }
 

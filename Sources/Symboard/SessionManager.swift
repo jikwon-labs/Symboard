@@ -121,7 +121,7 @@ final class SessionManager {
     }
 
     func restart(_ nodeID: UUID) {
-        guard let s = sessions[nodeID], let spec = model.node(nodeID)?.terminal else { return }
+        guard let s = sessions[nodeID], model.node(nodeID)?.terminal != nil else { return }
         s.restart { [weak self] in
             // 기다리는 동안 바뀐 설정(권한 모드 등)을 반영한다.
             guard let self, let spec = self.model.node(nodeID)?.terminal else { return }

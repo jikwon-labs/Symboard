@@ -57,8 +57,7 @@ extension MainWindowController {
                 // 쉬는 콘솔이 있으면 그것을 쓰고, 모두 바쁘면(CTO 빼고) 한 명 더 연다.
                 let mine = consoles(in: wsID).filter { $0.terminal?.crew == c.rawValue && team?.contains($0.id) != false }
                 let busy: (BoardNode) -> Bool = { [model] n in
-                    guard n.terminal?.archived == nil, let s = model.sessions.status(of: n.id) else { return false }
-                    return s == .working || s == .starting || s == .waiting
+                    ConsoleArchive.isBusy(archived: n.terminal?.archived != nil, status: model.sessions.status(of: n.id))
                 }
                 switch c.staffing(existing: mine.map { ($0.title, busy($0)) }) {
                 case .open:

@@ -130,16 +130,16 @@ enum ScreenSamples {
 
     @Test func hookWorkThenStopIsDoneUntilSeen() {
         var t = StatusTracker(usesHooks: true, startedAt: t0)
-        t.noteHook(.idle, at: t0)
+        t.noteHook(.idle)
         #expect(t.resolve(now: t0.addingTimeInterval(1)) == .idle)
         t.noteInput(at: t0.addingTimeInterval(2))
-        t.noteHook(.working, at: t0.addingTimeInterval(2))
+        t.noteHook(.working)
         #expect(t.resolve(now: t0.addingTimeInterval(3)) == .working)
-        t.noteHook(.waiting, at: t0.addingTimeInterval(4))
+        t.noteHook(.waiting)
         #expect(t.resolve(now: t0.addingTimeInterval(5)) == .waiting)
-        t.noteHook(.working, at: t0.addingTimeInterval(6))
+        t.noteHook(.working)
         #expect(t.resolve(now: t0.addingTimeInterval(7)) == .working)
-        t.noteHook(.idle, at: t0.addingTimeInterval(8))
+        t.noteHook(.idle)
         #expect(t.resolve(now: t0.addingTimeInterval(9)) == .done)
         #expect(t.resolve(now: t0.addingTimeInterval(20)) == .done)
         t.acknowledge()
@@ -148,9 +148,9 @@ enum ScreenSamples {
 
     @Test func newInputClearsDone() {
         var t = StatusTracker(usesHooks: true, startedAt: t0)
-        t.noteHook(.working, at: t0)
+        t.noteHook(.working)
         _ = t.resolve(now: t0.addingTimeInterval(1))
-        t.noteHook(.idle, at: t0.addingTimeInterval(2))
+        t.noteHook(.idle)
         #expect(t.resolve(now: t0.addingTimeInterval(3)) == .done)
         t.noteInput(at: t0.addingTimeInterval(4))
         #expect(t.resolve(now: t0.addingTimeInterval(5)) == .idle)

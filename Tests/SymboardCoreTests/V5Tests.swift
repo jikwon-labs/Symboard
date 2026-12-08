@@ -169,14 +169,14 @@ import Testing
         let cache = UsageFileCache()
         let t = Date(timeIntervalSince1970: 1000)
         var reads = 0
-        _ = cache.records(path: "/a", stamp: .init(modified: t, size: 10)) { reads += 1; return [rec("x", 1)] }
-        _ = cache.records(path: "/a", stamp: .init(modified: t, size: 10)) { reads += 1; return [rec("x", 1)] }
+        _ = cache.records(path: "/a", stamp: .init(modified: t, size: 10)) { _ in reads += 1; return [rec("x", 1)] }
+        _ = cache.records(path: "/a", stamp: .init(modified: t, size: 10)) { _ in reads += 1; return [rec("x", 1)] }
         #expect(reads == 1)
-        let r = cache.records(path: "/a", stamp: .init(modified: t, size: 20)) { reads += 1; return [rec("x", 1), rec("y", 2)] }
+        let r = cache.records(path: "/a", stamp: .init(modified: t, size: 20)) { _ in reads += 1; return [rec("x", 1), rec("y", 2)] }
         #expect(reads == 2)
         #expect(r.count == 2)
         cache.prune(keeping: [])
-        _ = cache.records(path: "/a", stamp: .init(modified: t, size: 20)) { reads += 1; return [] }
+        _ = cache.records(path: "/a", stamp: .init(modified: t, size: 20)) { _ in reads += 1; return [] }
         #expect(reads == 3)
     }
 

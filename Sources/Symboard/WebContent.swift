@@ -91,8 +91,6 @@ final class WebContent: NSObject, NodeContent, WKNavigationDelegate, WKUIDelegat
         return w
     }
 
-    func sync(node: BoardNode) {}
-
     func menuItems() -> [NSMenuItem] {
         [ClosureMenuItem(title: L("Reload")) { [weak self] in self?.webView.reload() },
          ClosureMenuItem(title: L("Open Inspector Tile")) { [weak self] in self?.openInspector() }]
@@ -539,7 +537,6 @@ struct WebTileBar: View {
     /// 약하게 든다. 강하게 들면 WebContent → chromeHost → 이 뷰 → WebContent 로 돌아, 지운 웹 타일이 메모리에 남고
     /// 페이지(동영상 소리·타이머)가 계속 돌았다.
     weak var web: WebContent?
-    @State private var editing = ""
 
     var body: some View {
         VStack(spacing: 4) {

@@ -21,10 +21,6 @@ final class NodeBox: ObservableObject {
         node = n
         save(n)
     }
-
-    func binding<T>(_ key: WritableKeyPath<BoardNode, T>) -> Binding<T> {
-        Binding(get: { self.node[keyPath: key] }, set: { v in self.update { $0[keyPath: key] = v } })
-    }
 }
 
 /// SwiftUI 뷰를 노드 본문으로 붙인다.
@@ -63,7 +59,6 @@ final class HostedContent: NodeContent {
 /// 스티키: 헤더 없는 종이. 줄무늬·접힌 모서리·그림자, 손글씨.
 struct StickyView: View {
     @ObservedObject var box: NodeBox
-    var isSticky: Bool
 
     var paper: Color { Color(hex: box.node.colorHex ?? "#C9A227") }
     /// 메모 바탕 밝기에 따라 글자색(10차). 밝은 노랑·분홍 등에서 흰 글자가 읽히지 않았다.

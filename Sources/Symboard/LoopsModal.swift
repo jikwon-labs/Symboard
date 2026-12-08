@@ -154,10 +154,7 @@ struct LoopsModal: View {
             }
             .frame(maxWidth: 1000)
             // 배경을 높이 상한보다 먼저 달아, 내용이 짧으면 카드도 내용 높이로 줄어든다.
-            .background(RoundedRectangle(cornerRadius: 18).fill(Color.symSurface))
-            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.symBorder))
-            .clipShape(RoundedRectangle(cornerRadius: 18))
-            .shadow(color: .black.opacity(0.6), radius: 30, y: 10)
+            .modalCard()
             .frame(maxHeight: 720)
             .padding(.horizontal, 80).padding(.vertical, 60)
         }

@@ -34,7 +34,6 @@ final class AppModel: ObservableObject {
     lazy var handoff = HandoffCoordinator(model: self)
     lazy var usage = UsageStore(model: self)
     lazy var profiles = ProfilesModel(model: self)
-    lazy var memory = MemoryModel(model: self)
     /// 보기 전용 공유 링크(14차).
     lazy var share = ShareServer(model: self)
     private var saveWork: DispatchWorkItem?
@@ -64,6 +63,11 @@ final class AppModel: ObservableObject {
     func scheduleSave(touched: UUID? = nil) {
         if let touched { historyDirty?.insert(touched) } else { historyDirty = nil }
         scheduleHistory()
+        saveSoon()
+    }
+
+    /// 0.4초 안에 또 바뀌면 한 번만 저장한다.
+    private func saveSoon() {
         saveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.saveInBackground() }
         saveWork = work
@@ -166,12 +170,18 @@ final class AppModel: ObservableObject {
     /// 보드에 놓거나 붙인 그림을 상태 폴더 images/ 로 복사한다. 원본 경로를 그대로 적으면 내려받기 폴더를 비우거나
     /// 파일을 옮겼을 때 보드의 그림이 깨졌다. 이미 images/ 안이면 그대로, 복사가 안 되면 원본 경로.
     func importImage(_ url: URL) -> URL {
+        if url.standardizedFileURL.path.hasPrefix(imagesDirectory.standardizedFileURL.path + "/") { return url }
+        return copyImage(url, prefix: "dropped") ?? url
+    }
+
+    var imagesDirectory: URL { store.directory.appendingPathComponent("images", isDirectory: true) }
+
+    /// 그림을 images/ 에 "접두어-무작위-원래이름" 으로 복사한다. 실패하면 nil.
+    func copyImage(_ url: URL, prefix: String) -> URL? {
         let fm = FileManager.default
-        let dir = store.directory.appendingPathComponent("images", isDirectory: true)
-        if url.standardizedFileURL.path.hasPrefix(dir.standardizedFileURL.path + "/") { return url }
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let copy = dir.appendingPathComponent("dropped-\(UUID().uuidString.prefix(8))-\(url.lastPathComponent)")
-        return (try? fm.copyItem(at: url, to: copy)) != nil ? copy : url
+        try? fm.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
+        let copy = imagesDirectory.appendingPathComponent("\(prefix)-\(UUID().uuidString.prefix(8))-\(url.lastPathComponent)")
+        return (try? fm.copyItem(at: url, to: copy)) != nil ? copy : nil
     }
 
     /// 보드에 처음 놓는 그림 크기. 너비만 줄이면 세로로 긴 그림(스크린샷 등)이 수천 pt 높이로 놓였다.
@@ -198,10 +208,7 @@ final class AppModel: ObservableObject {
         guard let i = state.workspaces.firstIndex(where: { $0.id == id }) else { return }
         if let last = state.workspaces[i].lastActiveAt, now.timeIntervalSince(last) < 60 { return }
         state.workspaces[i].lastActiveAt = now
-        saveWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.saveInBackground() }
-        saveWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        saveSoon()
     }
 
     /// 콘솔이 든 작업공간에 "방금 일함" 을 적는다.

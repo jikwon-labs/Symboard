@@ -60,12 +60,6 @@ public enum ConsoleArchive {
         return t.filter { $0 == "─" || $0 == "━" }.count >= 8
     }
 
-    /// 카드에 보일 짧은 글: 보고의 끝 n 줄.
-    public static func preview(_ report: String, lines n: Int = 6) -> String {
-        let lines = report.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        return lines.suffix(n).joined(separator: "\n")
-    }
-
     /// 지금 저절로 보관해도 되는가.
     /// - openedByAgent: 다른 콘솔이 연 콘솔(worker)만. 사람이 연 콘솔은 저절로 접지 않는다.
     /// - finishedCount: 받은 일을 끝낸 적이 있어야 한다(일 없이 쉬기만 한 콘솔은 그대로).

@@ -237,17 +237,10 @@ final class ShareServer {
         guard let token, isActive else { conn.cancel(); return }
         switch ShareLink.route(method: method, path: path, token: token, controlToken: controlToken) {
         case .input:
-            let ok = handleInput(body)
-            let out = ShareLink.httpHead(status: ok ? "204 No Content" : "403 Forbidden", contentType: "text/plain; charset=utf-8",
-                                         extra: ["Content-Length: 0", "Connection: close"])
-            conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
+            reply(conn, status: handleInput(body) ? "204 No Content" : "403 Forbidden")
         case .page:
-            let body = Data(ShareViewerPage.html.utf8)
-            var out = ShareLink.httpHead(status: "200 OK", contentType: "text/html; charset=utf-8",
-                                         extra: ["Content-Length: \(body.count)", "Connection: close",
-                                                 "Content-Security-Policy: \(ShareViewerPage.csp)"])
-            out.append(body)
-            conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
+            reply(conn, type: "text/html; charset=utf-8", body: Data(ShareViewerPage.html.utf8),
+                  extra: ["Content-Security-Policy: \(ShareViewerPage.csp)"])
         case .events(let control):
             let head = ShareLink.httpHead(status: "200 OK", contentType: "text/event-stream; charset=utf-8",
                                           extra: ["Connection: keep-alive"])
@@ -283,12 +276,16 @@ final class ShareServer {
         case .replayScript:
             serveReplayScript(conn)
         case .notFound:
-            let body = Data("Not found\n".utf8)
-            var out = ShareLink.httpHead(status: "404 Not Found", contentType: "text/plain; charset=utf-8",
-                                         extra: ["Content-Length: \(body.count)", "Connection: close"])
-            out.append(body)
-            conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
+            reply(conn, status: "404 Not Found", body: Data("Not found\n".utf8))
         }
+    }
+
+    /// 한 번 답하고 연결을 닫는다.
+    private func reply(_ conn: NWConnection, status: String = "200 OK", type: String = "text/plain; charset=utf-8",
+                       body: Data = Data(), extra: [String] = []) {
+        var out = ShareLink.httpHead(status: status, contentType: type, extra: ["Content-Length: \(body.count)", "Connection: close"] + extra)
+        out.append(body)
+        conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
     }
 
     /// 조작 링크의 입력. 허용한 콘솔이고 공유 범위 안이면 내가 친 것처럼 넣는다.
@@ -327,40 +324,23 @@ final class ShareServer {
         // 크기를 먼저 본다(큰 파일을 통째로 읽은 뒤에야 버리지 않게).
         let size = ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.intValue ?? Int.max
         guard let type = types[ext], size < 30_000_000, let body = FileManager.default.contents(atPath: path) else {
-            var out = ShareLink.httpHead(status: "404 Not Found", contentType: "text/plain; charset=utf-8", extra: ["Content-Length: 0", "Connection: close"])
-            out.append(Data())
-            conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
-            return
+            return reply(conn, status: "404 Not Found")
         }
-        var out = ShareLink.httpHead(status: "200 OK", contentType: type, extra: ["Content-Length: \(body.count)", "Connection: close"])
-        out.append(body)
-        conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
+        reply(conn, type: type, body: body)
     }
 
     /// 공유한 작업공간의 웹 타일을 맥에서 찍은 마지막 화면. 아직 찍은 적 없거나 범위 밖이면 404.
     private func serveWebFrame(_ conn: NWConnection, nodeID: UUID?) {
         guard let id = nodeID, sharedWebNodeIDs.contains(id), let frame = webFrames[id] else {
-            let out = ShareLink.httpHead(status: "404 Not Found", contentType: "text/plain; charset=utf-8", extra: ["Content-Length: 0", "Connection: close"])
-            conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
-            return
+            return reply(conn, status: "404 Not Found")
         }
-        var out = ShareLink.httpHead(status: "200 OK", contentType: "image/jpeg",
-                                     extra: ["Content-Length: \(frame.data.count)", "Connection: close"])
-        out.append(frame.data)
-        conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
+        reply(conn, type: "image/jpeg", body: frame.data)
     }
 
     /// 웹 타일 페이지를 다시 그리는 rrweb 재생기. 앱에 함께 든 파일이다.
     private func serveReplayScript(_ conn: NWConnection) {
-        guard let body = WebMirror.replaySource else {
-            let out = ShareLink.httpHead(status: "404 Not Found", contentType: "text/plain; charset=utf-8", extra: ["Content-Length: 0", "Connection: close"])
-            conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
-            return
-        }
-        var out = ShareLink.httpHead(status: "200 OK", contentType: "text/javascript; charset=utf-8",
-                                     extra: ["Content-Length: \(body.count)", "Connection: close"])
-        out.append(body)
-        conn.send(content: out, completion: .contentProcessed { _ in conn.cancel() })
+        guard let body = WebMirror.replaySource else { return reply(conn, status: "404 Not Found") }
+        reply(conn, type: "text/javascript; charset=utf-8", body: body)
     }
 
     // MARK: 웹 타일 옮겨 그리기(rrweb)

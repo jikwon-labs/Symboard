@@ -45,16 +45,12 @@ public struct UsageRecord: Equatable, Sendable, Codable {
 /// - codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl, type=event_msg / payload.type=token_count 의
 ///   info.total_token_usage(누적). 누적값이 늘어난 만큼을 그 시각의 사용량으로 본다.
 public enum UsageParser {
-    static let dayFormatter: DateFormatter = {
+    public static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
         f.locale = Locale(identifier: "en_US_POSIX")
         return f
     }()
-
-    static func day(fromISO s: String?, fallback: String) -> String {
-        date(fromISO: s).map { dayFormatter.string(from: $0) } ?? fallback
-    }
 
     nonisolated(unsafe) static let isoFrac: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
@@ -66,10 +62,6 @@ public enum UsageParser {
     static func date(fromISO s: String?) -> Date? {
         guard let s else { return nil }
         return isoFrac.date(from: s) ?? isoPlain.date(from: s)
-    }
-
-    public static func claude(jsonl: String, fallbackDay: String, seen: inout Set<String>) -> [UsageRecord] {
-        claude(data: Data(jsonl.utf8), fallbackDay: fallbackDay, seen: &seen)
     }
 
     /// 큰 로그를 빨리 읽으려고 줄 전체를 JSON 으로 풀지 않고, 바이트로 거른 뒤 usage 객체만 푼다.
@@ -156,13 +148,6 @@ public enum UsageParser {
         }
         return out
     }
-
-    /// 날짜 → 에이전트 → 합계.
-    public static func aggregate(_ records: [UsageRecord]) -> [String: [AgentKind: TokenCounts]] {
-        var out: [String: [AgentKind: TokenCounts]] = [:]
-        for r in records { out[r.day, default: [:]][r.agent, default: TokenCounts()] = out[r.day, default: [:]][r.agent, default: TokenCounts()] + r.counts }
-        return out
-    }
 }
 
 /// 사용량 팝오버 통계. 모두 로컬 로그에서 계산한다(한도 % 는 로그에 없다).
@@ -181,8 +166,7 @@ public struct UsageStats: Equatable, Sendable {
     public var parallelShare = 0.0
     /// 날짜(yyyy-MM-dd) → 토큰 합.
     public var byDay: [String: Int] = [:]
-    /// 지금 5시간 묶음의 시작과 끝(활동이 없으면 nil).
-    public var blockStart: Date?
+    /// 지금 5시간 묶음의 끝(활동이 없으면 nil).
     public var blockEnd: Date?
     public var blockTokens = 0
     /// 최근 7일 토큰.
@@ -247,7 +231,6 @@ public struct UsageStats: Equatable, Sendable {
             last = t
         }
         if let st = start, now.timeIntervalSince(st) < 5 * 3600 {
-            s.blockStart = st
             s.blockEnd = st.addingTimeInterval(5 * 3600)
             s.blockTokens = records.filter { ($0.time.map { $0 >= st && $0 <= now }) ?? false }.reduce(0) { $0 + $1.counts.total }
         }
@@ -486,26 +469,20 @@ public final class UsageFileCache: @unchecked Sendable {
     }
     private var entries: [String: Entry] = [:]
     private let lock = NSLock()
-    public private(set) var hits = 0
-    public private(set) var misses = 0
     /// 마지막 저장 뒤로 바뀐 것이 있는가.
     public private(set) var dirty = false
 
     public init() {}
 
     /// 같은 표식이면 기억한 결과, 아니면 parse 로 읽어 기억한다. seen 에 없던 경로는 지운다.
-    public func records(path: String, stamp: Stamp, parse: () -> [UsageRecord]) -> [UsageRecord] {
-        records(path: path, stamp: stamp) { _ in parse() }
-    }
-
     /// 표식이 다르면 update 에 지난 결과(있으면)를 넘겨 새 결과를 받는다. 덧붙기만 한 로그는 지난 결과에 새 줄만 더할 수 있다.
     public func records(path: String, stamp: Stamp, update: (Entry?) -> [UsageRecord]) -> [UsageRecord] {
         lock.lock()
         let prev = entries[path]
-        if let e = prev, e.stamp == stamp { hits += 1; lock.unlock(); return e.records }
+        if let e = prev, e.stamp == stamp { lock.unlock(); return e.records }
         lock.unlock()
         let r = Self.compact(update(prev))
-        lock.lock(); entries[path] = Entry(stamp: stamp, records: r); misses += 1; dirty = true; lock.unlock()
+        lock.lock(); entries[path] = Entry(stamp: stamp, records: r); dirty = true; lock.unlock()
         return r
     }
 

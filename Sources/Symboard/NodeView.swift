@@ -14,6 +14,7 @@ protocol NodeContent: AnyObject {
 }
 
 extension NodeContent {
+    func sync(node: BoardNode) {}
     func menuItems() -> [NSMenuItem] { [] }
     func teardown() {}
 }
@@ -129,18 +130,12 @@ final class NodeView: NSView {
         }
         header.nodeView = self
         resizeHandle.nodeView = self
-        header.closeButton.target = self
-        header.closeButton.action = #selector(closeClicked)
-        header.menuButton.target = self
-        header.menuButton.action = #selector(menuClicked(_:))
-        header.chevron.target = self
-        header.chevron.action = #selector(menuClicked(_:))
-        header.restartButton.target = self
-        header.restartButton.action = #selector(restartClicked)
-        header.duplicateButton.target = self
-        header.duplicateButton.action = #selector(duplicateClicked)
-        header.clearButton.target = self
-        header.clearButton.action = #selector(clearClicked)
+        for (b, sel) in [(header.closeButton, #selector(closeClicked)), (header.menuButton, #selector(menuClicked(_:))),
+                         (header.chevron, #selector(menuClicked(_:))), (header.restartButton, #selector(restartClicked)),
+                         (header.duplicateButton, #selector(duplicateClicked)), (header.clearButton, #selector(clearClicked))] as [(NSControl, Selector)] {
+            b.target = self
+            b.action = sel
+        }
         header.isTerminal = node.kind == .terminal
         header.kindIcon.image = NSImage(systemSymbolName: LayersList.symbol(node.kind), accessibilityDescription: nil)?.baked()
         updateBorder()
