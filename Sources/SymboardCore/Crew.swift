@@ -56,7 +56,31 @@ public enum Crew: String, CaseIterable, Codable, Sendable {
         return team
     }
 
-    /// 역할 콘솔 이름. 다른 팀이 이미 쓰면 "CTO 2", "CTO 3" 처럼 번호를 붙인다(보드 안 콘솔 이름은 겹치지 않는다).
+    /// 일이 밀릴 때 같은 역할을 한 명 더 둘 수 있는가. CEO·CTO 는 팀에 하나뿐이다(맡기고 검수하는 자리가 둘이면 판단이 갈린다).
+    public var canAddMore: Bool { self != .ceo && self != .cto }
+
+    /// 한 팀에 같은 역할 콘솔을 둘 수 있는 최대 수. 바쁘다고 끝없이 늘리지 않게.
+    public static let maxPerRole = 3
+
+    /// spawn_console(role:) 을 받았을 때 할 일. 팀에 그 역할 콘솔이 이미 있으면 쉬는 것을 다시 쓰고,
+    /// 모두 바쁠 때만(그리고 그 역할이 늘릴 수 있을 때만) 하나 더 연다.
+    public enum Staffing: Equatable, Sendable {
+        case open
+        /// 이 이름의 콘솔에 send_to_console 로 맡긴다. busy 면 쉬는 콘솔이 없었다는 뜻.
+        case reuse(String, busy: Bool)
+        /// 모두 바쁘고 maxPerRole 에 닿았다.
+        case full([String])
+    }
+
+    /// existing: 같은 팀에 있는 이 역할 콘솔(보드 순서). busy 는 일하는 중·시작 중·사용자 대답 기다림.
+    public func staffing(existing: [(name: String, busy: Bool)]) -> Staffing {
+        guard let first = existing.first else { return .open }
+        if let idle = existing.first(where: { !$0.busy }) { return .reuse(idle.name, busy: false) }
+        guard canAddMore else { return .reuse(first.name, busy: true) }
+        return existing.count >= Self.maxPerRole ? .full(existing.map(\.name)) : .open
+    }
+
+    /// 역할 콘솔 이름. 다른 팀이 이미 쓰거나 같은 팀에 한 명 더 두면 "CTO 2", "Designer 3" 처럼 번호를 붙인다(보드 안 콘솔 이름은 겹치지 않는다).
     public func uniqueName(used: Set<String>) -> String {
         if !used.contains(consoleName.lowercased()) { return consoleName }
         var n = 2
@@ -68,7 +92,7 @@ public enum Crew: String, CaseIterable, Codable, Sendable {
     /// 부른 콘솔이나 대상이 역할 콘솔이 아니면 예전처럼 막지 않는다.
     public static func crossTeamRefusal(callerCrew: Crew?, target: String, targetCrew: Crew?, sameTeam: Bool, ownRoleConsole: String?) -> String? {
         guard callerCrew != nil, let targetCrew, !sameTeam else { return nil }
-        let own = ownRoleConsole.map { "Your own \(targetCrew.rawValue) console is \($0)." }
+        let own = ownRoleConsole.map { "Your own \(targetCrew.rawValue) console: \($0)." }
             ?? "Your team has no \(targetCrew.rawValue) console yet; open one with spawn_console(role: \"\(targetCrew.rawValue)\")."
         return "\(target) belongs to another team on this board, so it was left alone. \(own)"
     }
@@ -107,8 +131,11 @@ public enum Crew: String, CaseIterable, Codable, Sendable {
         Open a role only when its work would change the result: planner when the direction, scope or requirements are unclear and need research; \
         designer when screens, layout or visual choices have to be decided; cto for anything that touches code. \
         Never open every role by default. Before opening a role, tell the user in one line why it is needed. \
-        Keep one console per role: when that role's console exists, give it more work with send_to_console \
-        (spawn_console with the same role returns its name instead of opening another). \
+        Reuse role consoles: when a console of that role is free, give it more work with send_to_console \
+        (spawn_console with the same role returns the free one's name instead of opening another). \
+        When every planner or designer console is busy and you have separate work that can go on at the same time, \
+        spawn_console with that role opens one more (named like "Designer 2", at most \(maxPerRole) per role); \
+        give it a task that does not overlap the others'. There is only one cto. \
         Order the work: cto starts after the plan or design it depends on is done, and your prompt to cto carries those decisions. \
         Do not ask staff to talk to each other; you pass work between them. \
         When a console you opened stops, Symboard types a [symboard] line into this console naming it. You do not need to poll. \
@@ -245,8 +272,9 @@ public enum Crew: String, CaseIterable, Codable, Sendable {
         Plan the work first: read the code involved, decide which layers change, and open only the roles the work needs \
         with spawn_console and role "frontend" or "backend". Give each one a complete prompt: the goal and why, the files or folders it owns, \
         the API contract between them, decisions from the plan or design, how to verify, and what to report back. \
-        frontend and backend may run at the same time only when they touch different files; otherwise run them one after the other. \
-        Keep one console per role and give it more work with send_to_console. \
+        Developer consoles may run at the same time only when they touch different files; otherwise run them one after the other. \
+        Reuse a free console of the role with send_to_console. When every console of that role is busy and there is separate work \
+        in different files, spawn_console with that role opens one more (named like "Frontend 2", at most \(maxPerRole) per role). \
         Do not write the feature code yourself; your job is to direct and to verify. \
         When a developer console stops, Symboard types a [symboard] line into this console naming it. \
         A review is worth something only when every finding is real and the real problems are all found, so verify instead of assuming. \

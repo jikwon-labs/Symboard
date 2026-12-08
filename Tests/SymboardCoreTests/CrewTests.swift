@@ -28,7 +28,7 @@ import Testing
         #expect(p.contains("You do not do the work yourself") && p.contains("do not change code, run tests or builds, or review diffs"))
         #expect(p.contains("Every development request goes to cto") && p.contains("You cannot open frontend or backend yourself"))
         #expect(p.contains("still in progress") && p.contains("do not pass on partial results") && p.contains("do not check it yourself"))
-        #expect(p.contains("why it is needed") && p.contains("one console per role") && p.contains("after two attempts"))
+        #expect(p.contains("why it is needed") && p.contains("Reuse role consoles") && p.contains("after two attempts"))
         #expect(p.contains(WorkerReport.tag) && p.contains("nobody confirmed") && p.contains("send_to_console"))
         for c in Crew.staff where Crew.opener(of: c) == .ceo { #expect(p.contains("\"\(c.rawValue)\"")) }
     }
@@ -151,6 +151,23 @@ import Testing
         #expect(long.hasPrefix("(its last reply, first") && long.count < BoardTools.lastReplyLimit + 60)
         for c in Crew.staff { #expect(c.systemPrompt.contains("put the whole report in that final message")) }
     }
+    // 일이 밀려 역할 콘솔이 모두 바쁘면 한 명 더 둔다. 쉬는 콘솔이 있으면 그것을 쓰고, CEO·CTO 는 늘리지 않는다.
+    @Test func staffingAddsHandsOnlyWhenAllBusy() {
+        #expect(Crew.designer.staffing(existing: []) == .open)
+        #expect(Crew.designer.staffing(existing: [("Designer", false)]) == .reuse("Designer", busy: false))
+        #expect(Crew.designer.staffing(existing: [("Designer", true), ("Designer 2", false)]) == .reuse("Designer 2", busy: false))
+        #expect(Crew.designer.staffing(existing: [("Designer", true)]) == .open)
+        #expect(Crew.designer.staffing(existing: [("Designer", true), ("Designer 2", true)]) == .open)
+        let three = [("Designer", true), ("Designer 2", true), ("Designer 3", true)]
+        #expect(Crew.designer.staffing(existing: three) == .full(["Designer", "Designer 2", "Designer 3"]))
+        #expect(Crew.cto.staffing(existing: [("CTO", true)]) == .reuse("CTO", busy: true))
+        for c in Crew.allCases { #expect(c.canAddMore == (c != .ceo && c != .cto)) }
+        // 같은 팀의 두 번째는 번호가 붙는다.
+        #expect(Crew.designer.uniqueName(used: ["designer"]) == "Designer 2")
+        #expect(Crew.ceo.systemPrompt.contains("There is only one cto"))
+        #expect(Crew.cto.systemPrompt.contains("opens one more"))
+    }
+
     // 한 보드에 CEO 가 둘이면 역할 콘솔은 팀마다 따로다. A 의 CEO 가 B 팀 CTO 를 "이미 있다"고 받아 일을 넘기던 문제.
     @Test func teamsSplitPerCEO() {
         let ceoA = UUID(), ceoB = UUID(), ctoB = UUID(), feB = UUID(), card = UUID(), ctoA = UUID()

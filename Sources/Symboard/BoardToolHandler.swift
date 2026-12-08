@@ -54,9 +54,24 @@ extension MainWindowController {
                 if let why = Crew.refusal(open: c, caller: callerCrew) { reply(why, true); return }
                 // 이미 있는지는 부른 콘솔의 팀 안에서만 본다(같은 보드의 다른 CEO 팀 콘솔에 일을 넘기지 않게).
                 let team = caller.map { Crew.team(of: $0, links: ws.links ?? []) }
-                if let existing = consoles(in: wsID).first(where: { $0.terminal?.crew == c.rawValue && team?.contains($0.id) != false }) {
-                    reply("The \(c.rawValue) console already exists: \(existing.title) (status: \(statusText(existing.id))). "
-                          + "Give it more work with send_to_console(\"\(existing.title)\", ...) instead of opening another.", true)
+                // 쉬는 콘솔이 있으면 그것을 쓰고, 모두 바쁘면(CTO 빼고) 한 명 더 연다.
+                let mine = consoles(in: wsID).filter { $0.terminal?.crew == c.rawValue && team?.contains($0.id) != false }
+                let busy: (BoardNode) -> Bool = { [model] n in
+                    guard n.terminal?.archived == nil, let s = model.sessions.status(of: n.id) else { return false }
+                    return s == .working || s == .starting || s == .waiting
+                }
+                switch c.staffing(existing: mine.map { ($0.title, busy($0)) }) {
+                case .open:
+                    break
+                case let .reuse(name, isBusy):
+                    let n = mine.first { $0.title == name }
+                    let more = isBusy ? " There is only one \(c.rawValue) per team; send_to_console queues the work for when it finishes." : ""
+                    reply("The \(c.rawValue) console already exists: \(name) (status: \(n.map { statusText($0.id) } ?? "stopped")). "
+                          + "Give it more work with send_to_console(\"\(name)\", ...) instead of opening another.\(more)", true)
+                    return
+                case let .full(names):
+                    reply("All \(names.count) \(c.rawValue) consoles in your team are busy (\(names.joined(separator: ", "))), "
+                          + "which is the limit of \(Crew.maxPerRole). Give the work to one of them with send_to_console; it waits until that console finishes.", true)
                     return
                 }
                 crew = c
@@ -206,7 +221,10 @@ extension MainWindowController {
         guard let caller, let callerCrew = model.node(caller)?.terminal?.crew.flatMap(Crew.init(rawValue:)) else { return nil }
         let targetCrew = n.terminal?.crew.flatMap(Crew.init(rawValue:))
         let team = Crew.team(of: caller, links: ws.links ?? [])
-        let own = targetCrew.flatMap { t in consoles(in: ws.id).first { $0.terminal?.crew == t.rawValue && team.contains($0.id) }?.title }
+        let own = targetCrew.flatMap { t -> String? in
+            let names = consoles(in: ws.id).filter { $0.terminal?.crew == t.rawValue && team.contains($0.id) }.map(\.title)
+            return names.isEmpty ? nil : names.joined(separator: ", ")
+        }
         return Crew.crossTeamRefusal(callerCrew: callerCrew, target: n.title, targetCrew: targetCrew, sameTeam: team.contains(n.id), ownRoleConsole: own)
     }
 
