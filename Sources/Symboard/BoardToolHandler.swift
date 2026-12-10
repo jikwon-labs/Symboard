@@ -158,7 +158,11 @@ extension MainWindowController {
             // 부른 콘솔 옆 빈 칸에 그리고, 다 그린 뒤 답한다(곧이어 hand_off 가 와도 상자와 겹치지 않게).
             let size = DiagramMaker.footprint(spec)
             let area = besideFrame(w: size.width, h: size.height, near: caller)
+            // 그리는 데 시간이 걸린다. 그동안 함께 온 add_note 가 이 칸에 들어오지 않게 다 그릴 때까지 잡아 둔다.
+            let hold = UUID()
+            reservedAreas[hold] = area
             diagrams.draw(spec, center: scrollView.visibleCenter, area: area) { [weak self] in
+                self?.reservedAreas[hold] = nil
                 if let caller { self?.currentCanvas?.select(caller) }
                 reply("Drew \"\(spec.title)\": \(spec.nodes.count) boxes, \(spec.edges.count) arrows.", false)
             }
@@ -256,11 +260,12 @@ extension MainWindowController {
         // 하위 콘솔은 부른 콘솔과 같은 크기로 연다. 부른 콘솔이 없으면 새 콘솔 기본 크기.
         let size = callerNode.map { CGSize(width: $0.frame.w, height: $0.frame.h) } ?? Placement.consoleSize
         if let card {
-            let pair = besideFrame(w: Self.cardSize.width + 40 + size.width, h: size.height, near: caller)
             let title = card.title.isEmpty ? "Handoff" : card.title
-            cardID = placeCard(text: "\(title) → \(name)\n\n\(card.prompt)", title: title, colorHex: Self.noteColors["yellow"]!,
-                               at: Point(x: pair.x, y: pair.y))
-            node = addTerminal(spec: spec, at: Point(x: pair.x + Self.cardSize.width + 40, y: pair.y), size: size, title: name, teamID: teamID, role: crew?.label)
+            let text = "\(title) → \(name)\n\n\(card.prompt)"
+            let cs = Self.cardSize(for: text)
+            let pair = besideFrame(w: cs.width + 40 + size.width, h: max(cs.height, size.height), near: caller)
+            cardID = placeCard(text: text, title: title, colorHex: Self.noteColors["yellow"]!, at: Point(x: pair.x, y: pair.y))
+            node = addTerminal(spec: spec, at: Point(x: pair.x + cs.width + 40, y: pair.y), size: size, title: name, teamID: teamID, role: crew?.label)
             glideReveal([pair], zoomIn: true)
         } else if caller != nil {
             // 부른 콘솔(lead) 좌우 같은 줄에 놓는다. 다른 콘솔이 막으면 그것을 피해 가장 가까운 빈 칸으로.
@@ -303,11 +308,31 @@ extension MainWindowController {
 
     static let cardSize = CGSize(width: 300, height: 240)
 
+    /// 글이 다 보이는 메모 크기. 기본 300x240 에 안 들어가면 높이를 늘리고, 너무 길어지면 폭도 넓힌다.
+    /// 칸이 작으면 위아래가 잘려 첫 줄과 끝 줄이 보이지 않았다. 스티키 글 칸 여백(StickyView)과 같은 값으로 잰다.
+    static func cardSize(for text: String) -> CGSize {
+        let font = Theme.handwriting(size: 17)
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 4
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: para]
+        // 스티키는 오른쪽 6, 아래 8 을 그림자 자리로 비우고, 글 칸은 좌우 10+5, 위 12, 아래 접힌 모서리 22.
+        func height(_ w: CGFloat) -> CGFloat {
+            let r = (text as NSString).boundingRect(with: NSSize(width: w - 6 - 30, height: 100_000),
+                                                    options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: attrs)
+            return ceil(r.height) + 12 + 22 + 8 + 12
+        }
+        for w in [cardSize.width, 380, 460] where height(w) <= 560 {
+            return CGSize(width: w, height: max(cardSize.height, height(w)))
+        }
+        return CGSize(width: 460, height: min(1600, height(460)))
+    }
+
     /// 메모 카드(스티커)를 놓는다. 자리를 주지 않으면 기준 노드 옆 빈 칸.
     @discardableResult
     private func placeCard(text: String, title: String, colorHex: String, near: UUID? = nil, at point: Point? = nil) -> UUID {
-        let f = point.map { Rect(x: $0.x, y: $0.y, w: Self.cardSize.width, h: Self.cardSize.height) }
-            ?? besideFrame(w: Self.cardSize.width, h: Self.cardSize.height, near: near)
+        let size = Self.cardSize(for: text)
+        let f = point.map { Rect(x: $0.x, y: $0.y, w: size.width, h: size.height) }
+            ?? besideFrame(w: size.width, h: size.height, near: near)
         var id = UUID()
         addNode(kind: .sticky, size: CGSize(width: f.w, height: f.h), title: title, at: Point(x: f.x, y: f.y)) {
             $0.text = text

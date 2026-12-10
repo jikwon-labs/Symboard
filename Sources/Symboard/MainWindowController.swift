@@ -45,6 +45,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     let loopDraft = LoopDraft()
     lazy var studioState = StudioState(root: URL(fileURLWithPath: projectPath))
     lazy var diagrams = DiagramMaker(c: self)
+    /// 아직 다 그리지 않은 다이어그램 칸(보드 도구). 그리는 동안 들어온 add_note 등이 같은 빈 칸을 잡아 겹치지 않게 장애물로 친다.
+    var reservedAreas: [UUID: Rect] = [:]
     lazy var docStudio: DocStudioState = { let d = DocStudioState(model: model); d.c = self; return d }()
     lazy var memoryHub: MemoryHub = { let h = MemoryHub(model: model); h.c = self; return h }()
     /// 새 버전 알림(위쪽 오른쪽 알약).
@@ -1567,7 +1569,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         if ref.map({ NodeView.isHeaderless($0.kind) }) ?? false { ref = nil }
         var refRect = ref?.frame ?? ws.nodes.last(where: { !NodeView.isHeaderless($0.kind) })?.frame
         // 기준이 그룹에 들었으면 그룹 프레임 전체를 기준으로(그룹 안에 끼어들지 않게).
-        let obstacles = CanvasLayout.obstacles(nodes: ws.nodes, teams: ws.teams)
+        let obstacles = CanvasLayout.obstacles(nodes: ws.nodes, teams: ws.teams) + reservedAreas.values
         if let r = refRect, let box = obstacles.first(where: { $0.x <= r.x && $0.y <= r.y && $0.x + $0.w >= r.x + r.w && $0.y + $0.h >= r.y + r.h }) {
             refRect = box
         }
@@ -1581,7 +1583,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         guard let near, var ref = ws.nodes.first(where: { $0.id == near })?.frame else { return besideFrame(w: w, h: h, near: near) }
         let childIDs = Set((ws.links ?? []).filter { $0.from == near && $0.style == NodeLink.spawnedStyle }.map(\.to))
         let own = ws.nodes.filter { childIDs.contains($0.id) }.map(\.frame)
-        let obstacles = CanvasLayout.obstacles(nodes: ws.nodes, teams: ws.teams)
+        let obstacles = CanvasLayout.obstacles(nodes: ws.nodes, teams: ws.teams) + reservedAreas.values
         if let box = obstacles.first(where: { $0.x <= ref.x && $0.y <= ref.y && $0.x + $0.w >= ref.x + ref.w && $0.y + $0.h >= ref.y + ref.h }) {
             ref = box
         }

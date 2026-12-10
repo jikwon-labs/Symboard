@@ -161,6 +161,16 @@ struct BoardText: View {
         }
     }
 
+    private var label: some View {
+        Text(verbatim: box.node.text ?? "")
+            .font(font)
+            .multilineTextAlignment(alignment)
+            .lineSpacing(lineSpacing)
+            .foregroundStyle(color)
+            .padding(.horizontal, 5)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     var body: some View {
         if box.editing {
             TextEditor(text: Binding(get: { box.node.text ?? "" }, set: { v in box.update { $0.text = v } }))
@@ -171,15 +181,17 @@ struct BoardText: View {
                 .scrollIndicators(.never)
                 .foregroundStyle(color)
         } else {
-            Text(verbatim: box.node.text ?? "")
-                .font(font)
-                .multilineTextAlignment(alignment)
-                .lineSpacing(lineSpacing)
-                .foregroundStyle(color)
-                .padding(.horizontal, 5)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
-                .clipped()
+            // 칸에 들어가면 그대로, 넘치면 칸 안에서 스크롤한다(안쪽 스크롤은 넘칠 때만 생기므로 짧은 글 위 스크롤은 보드를 옮긴다).
+            // 예전에는 frame(maxHeight: .infinity) 가 넘친 글 높이만큼 커져, 바깥 칸이 가운데 정렬로 위아래를 함께 잘랐다.
+            ViewThatFits(in: .vertical) {
+                label
+                ScrollView(.vertical) {
+                    label.frame(maxWidth: .infinity, alignment: frameAlignment)
+                }
+                .scrollIndicators(.automatic)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: frameAlignment)
+            .clipped()
         }
     }
 }

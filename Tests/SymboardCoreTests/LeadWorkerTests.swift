@@ -19,6 +19,18 @@ import Testing
         for p in [lead, worker, BoardTools.systemPrompt] { #expect(p.contains("add_note") && p.contains("limit") && !p.contains("\\\n")) }
     }
 
+    /// 보드에 쓰는 글(메모·다이어그램)은 사용자 말로. 영어로 그리던 일이 있었다.
+    @Test func boardWritingFollowsUserLanguage() {
+        for p in [BoardTools.leadPrompt, BoardTools.workerPrompt, BoardTools.systemPrompt, Crew.ceo.systemPrompt] {
+            #expect(p.contains("in the language the user writes to you in"))
+        }
+        let tools = BoardTools.toolDefinitions
+        for name in ["add_note", "draw_diagram"] {
+            let d = tools.first { $0["name"] as? String == name }?["description"] as? String ?? ""
+            #expect(d.contains("user's language"))
+        }
+    }
+
     @Test func launchArgsCarryRolePrompt() {
         let c = BoardTools.claudeArgs(configPath: "/tmp/x.json", role: .worker)
         #expect(c.last == BoardTools.workerPrompt)

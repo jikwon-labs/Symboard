@@ -56,6 +56,9 @@ public enum BoardTools {
 
     static let boardCommon = """
         Use add_note for short notes and draw_diagram for boxes and arrows (plans, flows, architecture). \
+        Write everything you put on the board (note text and titles, diagram titles, box labels, groups and arrow labels, \
+        reference labels, handoff titles) in the language the user writes to you in, not in English by default; \
+        keep code, file names and product names as they are. \
         The user can see and steer every console. Leave consoles open; use close_console only when the user asks. \
         A finished console may be archived (status "archived"): read_console still returns its last report, \
         and send_to_console reopens it with the same conversation and sends the text. \
@@ -210,14 +213,14 @@ public enum BoardTools {
                 "name": ["type": "string", "description": "Optional console name"],
              ], required: ["prompt"])],
             ["name": "add_note",
-             "description": "Put a sticky note next to your console on the board.",
+             "description": "Put a sticky note next to your console on the board. Write it in the user's language. The note grows to fit the text, but keep it short.",
              "inputSchema": schema([
                 "text": ["type": "string"],
                 "title": ["type": "string", "description": "Optional short title"],
                 "color": ["type": "string", "enum": ["yellow", "blue", "green", "pink", "purple", "gray"]],
              ], required: ["text"])],
             ["name": "draw_diagram",
-             "description": "Draw a hand-drawn style diagram of boxes and arrows on the board (laid out top to bottom). Groups draw dashed frames around their boxes.",
+             "description": "Draw a hand-drawn style diagram of boxes and arrows on the board (laid out top to bottom). Groups draw dashed frames around their boxes. Write the title and labels in the user's language.",
              "inputSchema": schema([
                 "title": ["type": "string"],
                 "nodes": ["type": "array", "items": ["type": "object", "properties": [

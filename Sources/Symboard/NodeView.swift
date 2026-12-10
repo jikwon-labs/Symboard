@@ -389,6 +389,17 @@ final class NodeView: NSView {
         return nil
     }
 
+    /// 본문 안 그 자리의 스크롤 칸(헤더 없는 노드의 넘친 글). 없으면 nil.
+    func innerScrollView(at windowPoint: NSPoint) -> NSScrollView? {
+        guard let sv = content.view.superview else { return nil }
+        var v = content.view.hitTest(sv.convert(windowPoint, from: nil))
+        while let cur = v, cur !== content.view {
+            if let s = cur as? NSScrollView { return s }
+            v = cur.superview
+        }
+        return nil
+    }
+
     /// keepMarks: 끌어 고른 노드 묶음 안의 노드를 옮기는 손잡이(머리 줄·가림막)로 눌렀으면 묶음을 풀지 않는다.
     /// 그래야 이어서 끌 때 묶음이 같이 움직인다. 끌지 않고 떼면 손잡이 쪽에서 이 노드 하나만 고른다(finishMove).
     func beginInteraction(keepMarks: Bool = false) {
@@ -771,6 +782,13 @@ final class MoveShieldView: NSView {
         // 펜으로 이미지 위에 그릴 때는 본문이 받는다.
         if nodeView?.canvas?.tool == .pen { return nil }
         return super.hitTest(point)
+    }
+
+    /// 가림막이 본문을 덮어 스크롤이 보드로만 갔다. 글이 넘쳐 본문에 스크롤 칸이 생겼으면(BoardText) 그쪽으로 넘긴다.
+    /// 칸에 들어가는 글이면 스크롤 칸이 없으므로 그대로 보드를 옮긴다.
+    override func scrollWheel(with event: NSEvent) {
+        if let inner = nodeView?.innerScrollView(at: event.locationInWindow) { inner.scrollWheel(with: event); return }
+        super.scrollWheel(with: event)
     }
 
     override func mouseDown(with event: NSEvent) {
