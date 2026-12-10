@@ -325,7 +325,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                         canvas.mouseDown(with: event)
                         return nil
                     }
-                    nodeView.beginInteraction()
+                    // 머리 줄·가림막(옮기는 손잡이)을 누른 거면 끌어 고른 묶음을 풀지 않는다. 이어서 끌면 묶음이 같이 움직인다.
+                    nodeView.beginInteraction(keepMarks: hit.isDescendant(of: nodeView.header) || hit is MoveShieldView)
                     return event
                 }
                 if event.modifierFlags.contains(.option) || event.modifierFlags.contains(.command) {

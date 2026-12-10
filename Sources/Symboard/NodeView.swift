@@ -389,7 +389,9 @@ final class NodeView: NSView {
         return nil
     }
 
-    func beginInteraction() {
+    /// keepMarks: 끌어 고른 노드 묶음 안의 노드를 옮기는 손잡이(머리 줄·가림막)로 눌렀으면 묶음을 풀지 않는다.
+    /// 그래야 이어서 끌 때 묶음이 같이 움직인다. 끌지 않고 떼면 손잡이 쪽에서 이 노드 하나만 고른다(finishMove).
+    func beginInteraction(keepMarks: Bool = false) {
         // 같은 마우스 누름이 창 감시와 머리 줄·크기 손잡이 mouseDown 에서 두 번 들어온다. 한 번만 처리한다.
         // 두 번 처리하면 오케스트레이터 Connect 중에 연결이 켜졌다 바로 꺼졌다(toggleWire 두 번).
         if let e = NSApp.currentEvent, e.type == .leftMouseDown || e.type == .rightMouseDown {
@@ -397,14 +399,53 @@ final class NodeView: NSView {
             lastInteractionStamp = e.timestamp
         }
         canvas?.stopRipple(nodeID)
+        if keepMarks, isMarked, NSApp.currentEvent.map({ $0.type == .leftMouseDown && $0.clickCount == 1 }) ?? false { return }
         canvas?.select(nodeID)
     }
     private var lastInteractionStamp: TimeInterval = -1
 
+    /// 끌어 고른 노드 묶음(둘 이상)에 들어 있는지.
+    var isMarked: Bool { canvas?.markedNodeIDs.contains(nodeID) ?? false }
+
+    /// 끌기를 시작한다. 이 노드가 끌어 고른 묶음 안에 있으면 묶음의 다른 노드도 같이 옮길 준비를 한다.
+    func beginMove() {
+        moveAnchor = frame.origin
+        userMoving = true
+        companions = []
+        guard let canvas, isMarked else { return }
+        for id in canvas.markedNodeIDs where id != nodeID {
+            guard let v = canvas.nodeViews[id], !v.isHidden else { continue }
+            v.userMoving = true
+            companions.append((v, v.frame.origin))
+        }
+    }
+    private var moveAnchor: NSPoint = .zero
+    /// 같이 끌리는 다른 노드와 끌기 시작 때 자리.
+    private var companions: [(NodeView, NSPoint)] = []
+    var movesCompanions: Bool { !companions.isEmpty }
+
+    /// 끌기를 끝낸다. 옮겼으면 묶음 전체 자리를 저장하고, 묶음 안 노드를 끌지 않고 눌렀다 뗐으면 이 노드 하나만 고른다.
+    func finishMove(moved: Bool) {
+        userMoving = false
+        for (v, _) in companions { v.userMoving = false }
+        if moved {
+            commitFrame()
+            for (v, _) in companions { v.commitFrame() }
+        } else if isMarked {
+            canvas?.select(nodeID)
+        }
+        if !companions.isEmpty { canvas?.layoutGroups() }
+        companions = []
+    }
+
     /// 끌어서 옮긴다. 옆 노드와 줄이 맞으면 그 줄에 붙고 점선이 보인다. Cmd 를 누르고 있으면 붙지 않는다.
+    /// 같이 끌리는 노드는 이 노드가 움직인 만큼 똑같이 옮긴다(붙기는 끄는 노드 하나만 본다).
     func moveSnapping(to origin: NSPoint, event: NSEvent) {
-        let snapped = canvas?.snappedOrigin(origin, for: self, enabled: !event.modifierFlags.contains(.command)) ?? origin
+        let moving = Set(companions.map { ObjectIdentifier($0.0) })
+        let snapped = canvas?.snappedOrigin(origin, for: self, excluding: moving, enabled: !event.modifierFlags.contains(.command)) ?? origin
         setFrameOrigin(snapped)
+        let dx = snapped.x - moveAnchor.x, dy = snapped.y - moveAnchor.y
+        for (v, o) in companions { v.setFrameOrigin(NSPoint(x: o.x + dx, y: o.y + dy)) }
     }
 
     func commitFrame() {
@@ -621,26 +662,28 @@ final class NodeHeaderView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard let nv = nodeView else { return }
-        nv.beginInteraction()
+        nv.beginInteraction(keepMarks: true)
         if event.clickCount == 2 {
             dragStart = nil
             if titleLabel.frame.insetBy(dx: -4, dy: -4).contains(convert(event.locationInWindow, from: nil)) { nv.rename() }
             return
         }
         dragStart = (nv.superview!.convert(event.locationInWindow, from: nil), nv.frame.origin)
-        nv.userMoving = true
+        moved = false
+        nv.beginMove()
     }
+    private var moved = false
 
     override func mouseDragged(with event: NSEvent) {
         guard let nv = nodeView, let (start, origin) = dragStart, let sv = nv.superview else { return }
         let p = sv.convert(event.locationInWindow, from: nil)
+        moved = true
         nv.moveSnapping(to: NSPoint(x: round(origin.x + p.x - start.x), y: round(origin.y + p.y - start.y)), event: event)
         nv.canvas?.layoutGroups()
     }
 
     override func mouseUp(with event: NSEvent) {
-        nodeView?.userMoving = false
-        if dragStart != nil { nodeView?.commitFrame() }
+        if dragStart != nil { nodeView?.finishMove(moved: moved) } else { nodeView?.userMoving = false }
         nodeView?.canvas?.clearGuides()
         dragStart = nil
     }
@@ -732,7 +775,7 @@ final class MoveShieldView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard let nv = nodeView, let sv = nv.superview else { return }
-        nv.beginInteraction()
+        nv.beginInteraction(keepMarks: true)
         if event.clickCount == 2 {
             dragStart = nil
             nv.setEditing(true)
@@ -740,7 +783,7 @@ final class MoveShieldView: NSView {
         }
         moved = false
         dragStart = (sv.convert(event.locationInWindow, from: nil), nv.frame.origin)
-        nv.userMoving = true
+        nv.beginMove()
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -748,12 +791,12 @@ final class MoveShieldView: NSView {
         let p = sv.convert(event.locationInWindow, from: nil)
         moved = true
         nv.moveSnapping(to: NSPoint(x: round(origin.x + p.x - start.x), y: round(origin.y + p.y - start.y)), event: event)
-        nv.canvas?.layoutLinks()
+        // 같이 끌리는 노드가 그룹 안 콘솔일 수 있어 그룹 틀까지 맞춘다(그룹 틀이 선도 다시 긋는다).
+        if nv.movesCompanions { nv.canvas?.layoutGroups() } else { nv.canvas?.layoutLinks() }
     }
 
     override func mouseUp(with event: NSEvent) {
-        nodeView?.userMoving = false
-        if dragStart != nil && moved { nodeView?.commitFrame() }
+        if dragStart != nil { nodeView?.finishMove(moved: moved) } else { nodeView?.userMoving = false }
         nodeView?.canvas?.clearGuides()
         dragStart = nil
     }

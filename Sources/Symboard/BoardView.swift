@@ -459,11 +459,12 @@ final class CanvasView: NSView {
 
     /// `view` 를 `origin` 으로 옮기려 할 때, 화면에 보이는 다른 노드와 줄이 맞으면 붙인 자리를 돌려주고 점선을 그린다.
     /// 붙는 거리는 화면 점으로 6pt(배율과 무관). `enabled` 가 false 면(Cmd 를 누른 채 끌기) 붙이지 않는다.
-    func snappedOrigin(_ origin: NSPoint, for view: NodeView, enabled: Bool) -> NSPoint {
+    /// excluding: 같이 끌리는 노드. 함께 움직이는 노드에 붙으면 제자리에 걸려 버리므로 붙을 대상에서 뺀다.
+    func snappedOrigin(_ origin: NSPoint, for view: NodeView, excluding: Set<ObjectIdentifier> = [], enabled: Bool) -> NSPoint {
         guard enabled else { clearGuides(); return origin }
         let mag = max(enclosingScrollView?.magnification ?? 1, 0.05)
         let near = visibleRect.insetBy(dx: -40 / mag, dy: -40 / mag)
-        let others = nodeViews.values.filter { $0 !== view && !$0.isHidden && $0.frame.intersects(near) }
+        let others = nodeViews.values.filter { $0 !== view && !excluding.contains(ObjectIdentifier($0)) && !$0.isHidden && $0.frame.intersects(near) }
             .map { Rect(x: $0.frame.minX, y: $0.frame.minY, w: $0.frame.width, h: $0.frame.height) }
         let moving = Rect(x: origin.x, y: origin.y, w: view.frame.width, h: view.frame.height)
         let result = AlignSnap.snap(moving, to: others, threshold: 6 / mag)
