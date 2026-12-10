@@ -309,8 +309,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                 // 트랙패드 스크롤은 초당 수십 번 와서 그때마다 SwiftUI 막대까지 훑었다(성능 점검 2차).
                 if event.type == .scrollWheel, !event.modifierFlags.contains(.option), !event.modifierFlags.contains(.command) { return event }
                 guard let hit = self.window?.contentView?.hitTest(event.locationInWindow) else { return event }
+                // 웹 타일 페이지 위의 가운데 단추 끌기와 Cmd+스크롤은 페이지에 준다. 디자인 캔버스(claude.ai 아티팩트 등)가
+                // 이 둘로 화면을 옮기고 확대·축소한다. 그 위에서 보드를 움직이려면 Option+스크롤이나 머리 줄을 쓴다.
+                let onWeb = Self.isInWebPage(hit)
                 if event.type == .otherMouseDown {
-                    guard event.buttonNumber == 2, hit.isDescendant(of: self.scrollView), let canvas = self.currentCanvas else { return event }
+                    guard event.buttonNumber == 2, !onWeb, hit.isDescendant(of: self.scrollView), let canvas = self.currentCanvas else { return event }
                     canvas.beginPan(event)
                     return nil
                 }
@@ -331,7 +334,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                     nodeView.beginInteraction(keepMarks: hit.isDescendant(of: nodeView.header) || hit is MoveShieldView)
                     return event
                 }
-                if event.modifierFlags.contains(.option) || event.modifierFlags.contains(.command) {
+                if event.modifierFlags.contains(.option) || (event.modifierFlags.contains(.command) && !onWeb) {
                     self.scrollView.scrollWheel(with: event)
                     return nil
                 }
@@ -1347,8 +1350,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     }
 
     /// 키보드 초점이 웹 타일 페이지 안(입력칸 등)에 있는지. 그때는 ?·Cmd+Enter 같은 보드 단축키를 페이지에 넘긴다.
-    var firstResponderIsWeb: Bool {
-        var v = window?.firstResponder as? NSView
+    var firstResponderIsWeb: Bool { Self.isInWebPage(window?.firstResponder as? NSView) }
+
+    /// 뷰가 웹 타일 페이지(WKWebView) 안인지.
+    static func isInWebPage(_ view: NSView?) -> Bool {
+        var v = view
         while let cur = v {
             if cur is WKWebView { return true }
             v = cur.superview
