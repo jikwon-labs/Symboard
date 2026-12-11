@@ -48,11 +48,30 @@ public enum WorkerReport {
     /// - leadIdleSince: lead 가 지금 상태가 된 시각.
     /// - lastUserKey: 사용자가 lead 에 마지막으로 친 시각. lead 가 쉬기 시작한 뒤에 쳤으면 쓰다 만 글이 있을 수 있어 기다린다
     ///   (알림이 그 글에 붙어 같이 보내지지 않게). 사용자가 그 글을 보내면 lead 가 일했다 다시 쉬므로 그때 넣는다.
-    public static func canDeliver(leadStatus: NodeStatus?, leadIdleSince: Date?, lastUserKey: Date?) -> Bool {
+    /// - draft: lead 화면의 입력칸 글(`inputDraft`). 입력칸이 비어 보이면 친 시각과 상관없이 넣는다.
+    ///   친 시각만 보면 쳤다 지운 글·Esc 한 번에도 사용자가 다음 글을 보낼 때까지 알림이 막혔다.
+    ///   글이 보이면 친 시각으로 판단한다(claude 가 회색으로 띄우는 다음 질문 제안을 글로 읽을 수 있어, 그것만으로 막지 않는다).
+    public static func canDeliver(leadStatus: NodeStatus?, leadIdleSince: Date?, lastUserKey: Date?, draft: String? = nil) -> Bool {
         guard leadStatus == .idle || leadStatus == .done else { return false }
+        if draft == "" { return true }
         guard let key = lastUserKey else { return true }
         guard let since = leadIdleSince else { return false }
         return key < since
+    }
+
+    /// claude 화면에서 입력칸의 글. 입력칸은 ──── 두 줄 사이에 있고 첫 줄이 "❯" 로 시작한다.
+    /// 비었으면 "", 입력칸을 못 찾으면(codex·선택 화면 등) nil. 흐린 글(자리 표시·제안)은 화면을 넘길 때 공백으로 바꿔 둔다.
+    public static func inputDraft(screenLines lines: [String]) -> String? {
+        func isBorder(_ l: String) -> Bool {
+            let t = l.trimmingCharacters(in: .whitespaces)
+            return t.hasPrefix("─") && t.filter { $0 == "─" }.count >= 10
+        }
+        guard let bottom = lines.lastIndex(where: isBorder), bottom > 0,
+              let top = lines[..<bottom].lastIndex(where: isBorder), bottom - top >= 2 else { return nil }
+        let inner = lines[(top + 1)..<bottom].map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let first = inner.first, first.hasPrefix("❯") else { return nil }
+        let text = ([String(first.dropFirst())] + inner.dropFirst()).joined(separator: "\n")
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// lead 별로 아직 넣지 못한 알림. 같은 worker 는 한 번만 센다. 순서는 끝난 순서.

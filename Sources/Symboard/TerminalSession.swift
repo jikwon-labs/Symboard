@@ -296,6 +296,25 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         return lines.suffix(max(1, n)).joined(separator: "\n")
     }
 
+    /// claude 입력칸에 남은 글(lead 알림이 쓰다 만 글에 붙지 않게 본다). 비었으면 "", 입력칸을 못 찾으면 nil.
+    /// 흐린 글(자리 표시·다음 프롬프트 제안)은 사용자가 친 글이 아니므로 빈칸으로 읽는다.
+    func inputDraft() -> String? {
+        guard running, !isPlainShell else { return nil }
+        let term = view.getTerminal()
+        var lines: [String] = []
+        for row in 0..<term.rows {
+            guard let line = term.getLine(row: row) else { continue }
+            var s = ""
+            for col in 0..<min(line.count, term.cols) {
+                let cd = line[col]
+                let ch = cd.getCharacter()
+                s.append(cd.attribute.style.contains(.dim) || ch == "\u{0}" ? " " : ch)
+            }
+            lines.append(s)
+        }
+        return WorkerReport.inputDraft(screenLines: lines)
+    }
+
     /// 화면에 보이는 터미널 내용을 텍스트로.
     func screenText() -> String {
         let term = view.getTerminal()

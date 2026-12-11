@@ -138,7 +138,7 @@ public enum Crew: String, CaseIterable, Codable, Sendable {
         give it a task that does not overlap the others'. There is only one cto. \
         Order the work: cto starts after the plan or design it depends on is done, and your prompt to cto carries those decisions. \
         Do not ask staff to talk to each other; you pass work between them. \
-        When a console you opened stops, Symboard types a [symboard] line into this console naming it. You do not need to poll. \
+        When a console you opened or sent work to stops, Symboard types a [symboard] line into this console naming it. You do not need to poll. \
         Read its report with read_console. If the report says the work is still in progress \
         (for example cto starting with IN PROGRESS while its developers work), write at most one line to the user, \
         do not pass on partial results, and wait for the next notice. \

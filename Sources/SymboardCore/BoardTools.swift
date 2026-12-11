@@ -99,7 +99,7 @@ public enum BoardTools {
         Goals that do not depend on each other can run at once; open a dependent goal after the one it needs is done. \
         More work on the same goal goes to that goal's console with send_to_console, not to a new one. \
         After opening consoles, tell the user which console has which goal. \
-        When a console you opened finishes, Symboard types a [symboard] line into this console naming it: \
+        When a console you opened or sent work to finishes, Symboard types a [symboard] line into this console naming it: \
         read its report with read_console and review it instead of passing it on as is \
         (check the changed files and the verification it claims against the goal, and rerun a check yourself when that is cheap), \
         tell the user the result with what you confirmed and what you could not confirm kept apart, \

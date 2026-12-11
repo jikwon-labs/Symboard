@@ -112,6 +112,34 @@ import Testing
         }
     }
 
+    /// 입력칸이 비어 보이면 쳤다 지웠어도 넣는다. 글이 보이면 예전처럼 친 시각으로 본다(회색 제안일 수 있다).
+    @Test func emptyInputBoxUnblocksDelivery() {
+        let t = Date(timeIntervalSince1970: 1_000_000)
+        #expect(WorkerReport.canDeliver(leadStatus: .idle, leadIdleSince: t, lastUserKey: t.addingTimeInterval(5), draft: ""))
+        #expect(!WorkerReport.canDeliver(leadStatus: .idle, leadIdleSince: t, lastUserKey: t.addingTimeInterval(5), draft: "띠 만 먼저"))
+        #expect(WorkerReport.canDeliver(leadStatus: .idle, leadIdleSince: t, lastUserKey: t.addingTimeInterval(-5), draft: "띠 만 먼저"))
+        #expect(!WorkerReport.canDeliver(leadStatus: .idle, leadIdleSince: t, lastUserKey: t.addingTimeInterval(5), draft: nil))
+        #expect(!WorkerReport.canDeliver(leadStatus: .working, leadIdleSince: t, lastUserKey: nil, draft: ""))
+    }
+
+    /// 떠 있는 claude lead 두 개의 실제 화면(2026-12-11)에서 입력칸을 읽는다.
+    @Test func readsClaudeInputBox() {
+        let border = String(repeating: "─", count: 60)
+        let empty = ["⏺ 결 론 : 넘 겼 습 니 다 .", "  - 확 인  방 법 : 콘 솔 이  끝 나 면", "✻ Crunched for 7s · done 11:52 AM", "   ",
+                     "※ recap: 넣 는  중 이 고 ,", border, "❯ ", border,
+                     "  Opus 5.5  46% (93k)  test/always-sale-mock*", "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 3 agents"]
+        #expect(WorkerReport.inputDraft(screenLines: empty) == "")
+        let typed = ["⏺ 띠 에 만  할 까 요 ?", "✻ Crunched for 4s · done 12:14 PM", "        new task? /clear to save 186k tokens",
+                     border, "❯ 띠 만  먼 저  진 행 해 봐 ", border, "  Opus 5.5  92% (185k)  preview*"]
+        #expect(WorkerReport.inputDraft(screenLines: typed) == "띠 만  먼 저  진 행 해 봐")
+        // 여러 줄 글: 둘째 줄부터는 들여쓰기만 있다.
+        #expect(WorkerReport.inputDraft(screenLines: [border, "❯ 첫 줄", "  둘째 줄", border, "status"]) == "첫 줄\n둘째 줄")
+        // 입력칸이 없는 화면(선택 화면, codex, 셸)은 모른다.
+        #expect(WorkerReport.inputDraft(screenLines: ["Do you want to proceed?", "❯ 1. Yes", "  2. No"]) == nil)
+        #expect(WorkerReport.inputDraft(screenLines: [border, "› Ask Codex", border]) == nil)
+        #expect(WorkerReport.inputDraft(screenLines: []) == nil)
+    }
+
     /// 마우스·초점 보고와 자동 응답은 친 글이 아니다(마우스만 지나가도 lead 알림이 막히던 문제).
     @Test func terminalReportsAreNotUserTyping() {
         func report(_ s: String) -> Bool { TerminalReport.isReportOnly(Array(s.utf8)) }

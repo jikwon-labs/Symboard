@@ -182,12 +182,15 @@ extension MainWindowController {
                     if status == .waiting {
                         reply("Unarchived \(n.title), but it is waiting for the user, so nothing was sent. Try again later.", false); return
                     }
+                    self.workerReports.noteSent(worker: n.id, by: caller)
                     s.sendText(text, submit: true)
                     reply("Unarchived \(n.title) (same conversation) and sent.", false)
                 }
                 return
             }
             guard !text.isEmpty, let s = model.sessions.session(for: n.id) else { reply("Nothing to send or console not running", true); return }
+            // 이 일이 끝나면 처음 연 콘솔이 아니라 보낸 콘솔(caller)에 알린다.
+            workerReports.noteSent(worker: n.id, by: caller)
             s.sendText(text, submit: true)
             reply("Sent to \(n.title).", false)
 
