@@ -38,7 +38,7 @@ struct SessionBackdropTests {
 
     @Test func colorNamesAreTranslated() {
         for c in SessionBackdrop.colors { #expect(Strings.ko[c.name] != nil, "\(c.name)") }
-        #expect(Strings.ko["Session Background"] != nil)
+        #expect(Strings.ko["Background"] != nil)
     }
 
     @Test func oldBoardJSONDecodesWithoutBackdrop() throws {
@@ -47,5 +47,29 @@ struct SessionBackdropTests {
         #expect(plain.backdropHex == nil)
         n.backdropHex = "#34C759"
         #expect(try JSONDecoder().decode(BoardNode.self, from: JSONEncoder().encode(n)).backdropHex == "#34C759")
+    }
+
+    /// 예전 세션 배경은 그때 감싸던 자리의 배경 노드로 바뀌고, 콘솔의 backdropHex 는 지워진다.
+    @Test func migrateTurnsSessionColorIntoBackdropNode() {
+        var ws = Workspace(name: "w")
+        var a = BoardNode(id: lead, kind: .terminal, frame: Rect(x: 0, y: 0, w: 100, h: 100), title: "a")
+        a.backdropHex = "#34C759"
+        let b = BoardNode(id: child, kind: .terminal, frame: Rect(x: 200, y: 0, w: 100, h: 100), title: "b")
+        ws.nodes = [a, b]
+        ws.links = links
+        let out = SessionBackdrop.migrate(ws)
+        let p = SessionBackdrop.pad
+        #expect(out.nodes.count == 3)
+        #expect(out.nodes[0].kind == .backdrop)
+        #expect(out.nodes[0].colorHex == "#34C759")
+        #expect(out.nodes[0].frame == Rect(x: -p, y: -p, w: 300 + p * 2, h: 100 + p * 2))
+        #expect(out.nodes.allSatisfy { $0.backdropHex == nil })
+        // 바꿀 것이 없으면 그대로.
+        #expect(SessionBackdrop.migrate(out) == out)
+    }
+
+    @Test func nextColorSkipsUsedOnes() {
+        #expect(SessionBackdrop.nextColor(existing: []) == SessionBackdrop.colors[0].hex)
+        #expect(SessionBackdrop.nextColor(existing: [SessionBackdrop.colors[0].hex.lowercased()]) == SessionBackdrop.colors[1].hex)
     }
 }

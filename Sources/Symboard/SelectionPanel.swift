@@ -25,6 +25,11 @@ struct SelectionPanel: View {
         if let n = node {
             VStack(alignment: .leading, spacing: 10) {
                 switch n.kind {
+                case .backdrop:
+                    // 이름은 이름표를 두 번 눌러 바꾼다. 이름표를 끌면 안에 든 노드도 같이 옮겨진다.
+                    section(L("COLOR")) {
+                        swatches(SessionBackdrop.colors.map(\.hex), current: n.colorHex) { hex in update(n.id) { $0.colorHex = hex } }
+                    }
                 case .sticky:
                     section(L("PAPER")) { swatches(Self.paper, current: n.colorHex) { hex in update(n.id) { $0.colorHex = hex } } }
                 case .text:

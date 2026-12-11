@@ -183,6 +183,38 @@ struct TopRightBar: View {
                 .foregroundStyle(Color.symText.opacity(0.85))
                 .tip(L10n.current == .ko ? "Switch to English" : "한국어로 바꾸기")
                 .axName("Language")
+                // 보드를 좌우 두 칸으로 나눠 프로젝트 두 개를 함께 본다. 누른 칸이 지금 칸이다.
+                // 나누기 전에는 오른쪽 칸에 띄울 프로젝트나 폴더를 고르고, 나눈 뒤에는 누르면 한 칸으로 돌아간다.
+                // 두 상태 모두 같은 30×28 칸·같은 그림 크기라 눌러도 옆 단추가 밀리지 않는다.
+                if chrome.split {
+                    Button { c.closeSplit(keep: c.activePane) } label: {
+                        Image(systemName: "rectangle.split.2x1").font(.system(size: 14)).frame(width: 30, height: 28)
+                    }
+                    .buttonStyle(.plainHit)
+                    .foregroundStyle(Color.symAccent)
+                    .tip(L("Show one board"))
+                    .axName("Split board")
+                } else {
+                    Menu {
+                        let current = c.model.selectedWorkspace.projectPath
+                        if let current {
+                            Button(L("Open Here")) { c.openSplit(project: current) }
+                            Divider()
+                        }
+                        ForEach(Projects.paths(in: c.model.state.workspaces).filter { $0 != current }, id: \.self) { p in
+                            Button((p as NSString).lastPathComponent) { c.openSplit(project: p) }
+                        }
+                        Divider()
+                        Button(L("Open from Another Folder...")) { c.chooseSplitFolder() }
+                    } label: {
+                        Image(systemName: "rectangle.split.2x1").font(.system(size: 14))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .frame(width: 30, height: 28)
+                    .hint(L("Split left and right"))
+                    .axName("Split board")
+                }
                 iconButton("person.crop.circle", L("Accounts")) { chrome.accountsOpen.toggle() }
                     .popover(isPresented: $chrome.accountsOpen, arrowEdge: .bottom) { AccountsPopover(profiles: c.model.profiles, c: c) }
                 iconButton("gearshape", L("Settings")) { c.openSettings() }
@@ -261,6 +293,9 @@ struct LeftRail: View {
                     ShapePicker { k in chrome.shapeOpen = false; c.setTool(.place(k == "sticky" ? .sticky : .shape(k))) }
                 }
             DiagramRailButton(maker: c.diagrams)
+            toolButton("rectangle.dashed", L("Background"), active: chrome.tool == .place(.backdrop)) {
+                c.setTool(chrome.tool == .place(.backdrop) ? .select : .place(.backdrop))
+            }
             toolButton("globe", L("Web tile"), active: chrome.tool == .place(.web)) { c.setTool(.place(.web)) }
             toolButton("photo", L("Image"), active: false) { c.addImageFromPanel() }
             Divider().frame(width: 24).overlay(Color.symBorder)
@@ -540,6 +575,7 @@ struct LayersList: View {
         case .inspector: return "ladybug"
         case .memory: return "brain"
         case .document: return "doc.richtext"
+        case .backdrop: return "rectangle.dashed"
         }
     }
 }

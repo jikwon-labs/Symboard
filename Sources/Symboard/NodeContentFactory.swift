@@ -28,6 +28,8 @@ enum NodeContentFactory {
             return InspectorContent(node: node, model: model)
         case .shape:
             return HostedContent(node: node, model: model) { ShapeNodeView(box: $0) }
+        case .backdrop:
+            return BackdropNodeContent(node: node)
         case .calendar:
             return HostedContent(node: node, model: model) { CalendarNodeView(box: $0) }
         case .orchestrator:

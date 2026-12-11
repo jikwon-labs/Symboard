@@ -6,7 +6,7 @@ public enum DefaultNames {
     /// 새 노드를 놓을 때 붙이는 이름. 도형은 `k.capitalized`(Rect·Ellipse·…).
     public static let nodeTitles: Set<String> = [
         "Text", "Note", "Checklist", "Board", "Web", "Orchestrator", "Calendar", "Document", "Memory",
-        "Rect", "Ellipse", "Diamond", "Arrow",
+        "Rect", "Ellipse", "Diamond", "Arrow", "Background",
     ]
     /// 칸반을 새로 놓을 때 붙는 열 이름과 "New column" 의 기본값.
     public static let kanbanColumns: Set<String> = ["Backlog", "To Do", "In Progress", "Done", "Review"]

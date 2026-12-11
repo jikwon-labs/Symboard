@@ -61,7 +61,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         }
         return r
     }()
-    let scrollView = BoardScrollView(frame: .zero)
+    /// 보드 칸 둘(좌우 분할). 분할을 끄면 왼쪽 칸만 보인다. 마지막으로 누른 칸이 지금 칸이고,
+    /// 위쪽 막대·입력창·메뉴·보드 도구는 모두 지금 칸(= 모델의 고른 작업공간)을 따른다.
+    private let panes = [BoardPane(), BoardPane()]
+    private let splitView = PaneSplitView()
+    private(set) var activePane = 0
+    /// 지금 칸의 보드 화면.
+    var scrollView: BoardScrollView { panes[activePane].scroll }
+    var isSplit: Bool { !panes[1].isHidden }
     let sidePanel = SidePanelController()
     private let panelContainer = NSView()
     private var homeHost: NSView!
@@ -69,7 +76,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     /// 화면 층·모달 구독(창이 살아 있는 동안).
     private var subs = Set<AnyCancellable>()
     private var canvases: [UUID: CanvasView] = [:]
-    private var shownWorkspaceID: UUID?
+    private var shownWorkspaceID: UUID? {
+        get { panes[activePane].workspaceID }
+        set { panes[activePane].workspaceID = newValue }
+    }
     private var observers: [NSObjectProtocol] = []
     private var gitTimer: Timer?
     private var usageTimer: Timer?
@@ -114,6 +124,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
             }
         }
         showWorkspace(model.selectedWorkspace.id)
+        restoreSplit()
         // 다른 작업공간 탭의 콘솔도 앱이 켜지면 바로 돈다(원본처럼 live 수가 전체). 이어하기를 기다리는 것은 답을 받은 뒤 띄운다.
         for ws in model.state.workspaces { for n in ws.nodes where n.kind == .terminal { _ = model.sessions.ensureSession(for: n) } }
         // 열 프로젝트가 없으면(새 상태 폴더) 홈 화면의 폴더 열기로 시작한다.
@@ -183,8 +194,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     private func buildUI() {
         guard let content = window?.contentView else { return }
         content.wantsLayer = true
-        content.addSubview(scrollView)
-        pin(scrollView, to: content)
+        for p in panes { splitView.addSubview(p) }
+        panes[1].isHidden = true
+        splitView.onRatioChange = { r in Prefs.shared.set(Double(r), for: "split.ratio") }
+        content.addSubview(splitView)
+        pin(splitView, to: content)
         homeHost = cover(HomeHost(model: model, chrome: chrome, c: self), in: content)
 
         sidePanel.model = model
@@ -219,6 +233,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         let resume = host(ResumeToast(chrome: chrome, c: self))
         let workerDone = host(WorkerDoneToasts(chrome: chrome, c: self))
         for v in [topLeft, topRight, left, right, bottom, branch, zoom, hint, selection, resume, workerDone] as [NSView] { content.addSubview(v) }
+        // 화면 밖 콘솔에 칠 때 뜨는 미리보기. 칸마다 하나씩(나눴으면 왼쪽 칸 것은 왼쪽 아래, 오른쪽 칸 것은 오른쪽 아래).
+        for (i, pip) in pips.enumerated() {
+            pip.isHidden = true
+            pip.onOpen = { [weak self] in
+                guard let self, let id = self.pipNodes[i] else { return }
+                self.focus(nodeID: id)
+                self.updatePips()
+            }
+            pip.onClose = { [weak self] in
+                guard let self, let id = self.pipNodes[i] else { return }
+                self.pipDismissed.insert(id)
+                self.updatePips()
+            }
+            content.addSubview(pip)
+        }
+        // 한 칸: 첫 PIP 는 배율 막대 위(오른쪽). 나눔: 아래 입력창 줄을 피해 더 위로, 왼쪽 칸 것은 왼쪽에.
+        pipSingle = [
+            pips[0].trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            pips[0].bottomAnchor.constraint(equalTo: zoom.topAnchor, constant: -10),
+        ]
+        pipSplit = [
+            pips[0].leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            pips[0].bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -150),
+        ]
+        NSLayoutConstraint.activate(pipSingle + [
+            pips[1].trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            pips[1].bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -150),
+        ])
         missionHost = cover(MissionHost(model: model, chrome: chrome, c: self), in: content)
         chrome.$missionOpen.sink { [weak self] open in self?.missionHost?.isHidden = !open }.store(in: &subs)
         // 스튜디오 패널은 보드 위, 위쪽·아래 막대보다는 아래에 둔다.
@@ -296,7 +338,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     private func observe() {
         // 노드 안 어디를 눌러도 그 노드를 선택한다. Option/Cmd 스크롤은 노드 안에서도 보드로 보낸다.
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .scrollWheel, .otherMouseDown, .otherMouseDragged, .otherMouseUp]) { [weak self] event in
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel, .otherMouseDown, .otherMouseDragged, .otherMouseUp]) { [weak self] event in
             MainActor.assumeIsolated {
                 guard let self, event.window === self.window else { return event }
                 // 가운데 단추(휠)를 누른 채 끌면 노드 위에서도 보드를 옮긴다. 끄는 중의 움직임·놓기는 자리와 상관없이 캔버스가 받는다.
@@ -309,6 +351,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                 // 트랙패드 스크롤은 초당 수십 번 와서 그때마다 SwiftUI 막대까지 훑었다(성능 점검 2차).
                 if event.type == .scrollWheel, !event.modifierFlags.contains(.option), !event.modifierFlags.contains(.command) { return event }
                 guard let hit = self.window?.contentView?.hitTest(event.locationInWindow) else { return event }
+                // 나눈 화면에서 다른 칸을 누르면 그 칸이 지금 칸이 된다(누른 일은 그대로 이어서 받는다).
+                if event.type != .scrollWheel { self.activatePane(containing: hit) }
+                if event.type == .rightMouseDown { return event }
                 // 웹 타일 페이지 위의 가운데 단추 끌기와 Cmd+스크롤은 페이지에 준다. 디자인 캔버스(claude.ai 아티팩트 등)가
                 // 이 둘로 화면을 옮기고 확대·축소한다. 그 위에서 보드를 움직이려면 Option+스크롤이나 머리 줄을 쓴다.
                 let onWeb = Self.isInWebPage(hit)
@@ -335,7 +380,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                     return event
                 }
                 if event.modifierFlags.contains(.option) || (event.modifierFlags.contains(.command) && !onWeb) {
-                    self.scrollView.scrollWheel(with: event)
+                    (self.pane(containing: hit)?.scroll ?? self.scrollView).scrollWheel(with: event)
                     return nil
                 }
                 return event
@@ -350,6 +395,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                     else { try? line.write(toFile: path, atomically: true, encoding: .utf8) }
                 }
                 guard let self, event.window === self.window else { return event }
+                if self.window?.firstResponder is SymTerminalView { self.terminalTyped() }
                 if self.handleConsoleNavigation(event) { return nil }
                 if let term = self.window?.firstResponder as? SymTerminalView, let byte = SymTerminalView.rawControlByte(event) {
                     term.send([byte])
@@ -464,21 +510,26 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
             c.newTerminal(at: p)
         }
         // 확대·축소하는 동안 보이는 터미널에 사진을 덮고 그리기를 멈춘다(성능 점검 2차). 멎으면 모든 보드를 풀어 한 번 그린다.
-        scrollView.onZoomActivity = { [weak self] on in
-            guard let self else { return }
-            if on { self.currentCanvas?.setTerminalsFrozen(true); return }
-            // 멎으면 보이지 않는 보드는 바로 풀고, 보이는 보드는 배율에 맞춰 몇 개씩 풀거나 사진으로 묶어 둔다(성능 점검 6차).
-            for c in self.canvases.values where c !== self.currentCanvas { c.setTerminalsFrozen(false) }
-            self.scheduleFreezePass()
+        // 나눈 화면에서는 두 칸 모두 받는다(지금 칸이 아닌 쪽도 손으로 확대·축소할 수 있다).
+        for p in panes {
+            let sv = p.scroll
+            sv.onZoomActivity = { [weak self, weak sv] on in
+                guard let self, let sv else { return }
+                if on { (sv.documentView as? CanvasView)?.setTerminalsFrozen(true); return }
+                // 멎으면 보이지 않는 보드는 바로 풀고, 보이는 보드는 배율에 맞춰 몇 개씩 풀거나 사진으로 묶어 둔다(성능 점검 6차).
+                let shown = self.visibleCanvases
+                for c in self.canvases.values where !shown.contains(where: { $0 === c }) { c.setTerminalsFrozen(false) }
+                self.scheduleFreezePass()
+            }
+            sv.onLiveZoom = { [weak self, weak sv] z in
+                guard let self else { return }
+                if sv === self.scrollView { self.chrome.zoomPercent = Int((z * 100).rounded()) }
+                // 그림만 키우고 줄이는 동안도 움직이는 중으로 친다. 터미널 사진 찍기는 멎은 뒤에 한다.
+                self.moveQuiet.poke(now: ProcessInfo.processInfo.systemUptime)
+            }
+            sv.contentView.postsBoundsChangedNotifications = true
+            on(NSView.boundsDidChangeNotification, object: sv.contentView) { c, _ in c.viewportMoved() }
         }
-        scrollView.onLiveZoom = { [weak self] z in
-            guard let self else { return }
-            self.chrome.zoomPercent = Int((z * 100).rounded())
-            // 그림만 키우고 줄이는 동안도 움직이는 중으로 친다. 터미널 사진 찍기는 멎은 뒤에 한다.
-            self.moveQuiet.poke(now: ProcessInfo.processInfo.systemUptime)
-        }
-        scrollView.contentView.postsBoundsChangedNotifications = true
-        on(NSView.boundsDidChangeNotification, object: scrollView.contentView) { c, _ in c.viewportMoved() }
     }
 
     private var viewportWork: DispatchWorkItem?
@@ -493,17 +544,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     private func scheduleFreezePass(after delay: TimeInterval = 0) {
         freezeWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let canvas = self.currentCanvas else { return }
+            guard let self else { return }
+            let shown = self.visibleCanvases
+            guard !shown.isEmpty else { return }
             let now = ProcessInfo.processInfo.systemUptime
             if !self.moveQuiet.isQuiet(now: now) { self.scheduleFreezePass(after: self.moveQuiet.remaining(now: now)); return }
             self.freezeWork = nil
-            if canvas.runFreezePass(moving: false) { self.scheduleFreezePass(after: 1.0 / 60) }
+            var more = false
+            for canvas in shown { if canvas.runFreezePass(moving: false) { more = true } }
+            if more { self.scheduleFreezePass(after: 1.0 / 60) }
         }
         freezeWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func viewportMoved() {
+        if pipNodes.contains(where: { $0 != nil }) { updatePips() }
         moveQuiet.poke(now: ProcessInfo.processInfo.systemUptime)
         scheduleFreezePass(after: moveQuiet.quiet)
         let pct = Int((scrollView.magnification * 100).rounded())
@@ -523,15 +579,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     /// 화면에 들어온 웹 타일은 바로 보이고, 화면 밖이거나 25% 아래로 축소된 타일은 움직임이 멎은 뒤 페이지를 숨긴다.
     /// 숨긴 페이지는 WebKit 이 애니메이션·타이머·화면 갱신을 멈춘다. 공유 중에는 웹 타일 사진을 떠야 해서 숨기지 않는다.
     private func updateWebVisibility(hideOffscreen: Bool) {
-        guard let canvas = currentCanvas else { return }
-        let visible = scrollView.documentVisibleRect
-        let tiny = scrollView.magnification < 0.25
         let sharing = model.share.isActive
-        for v in canvas.nodeViews.values {
-            guard let web = v.content as? WebContent else { continue }
-            let on = sharing || (!tiny && v.frame.intersects(visible))
-            if on { if web.isPageHidden { web.setOnscreen(true) } }
-            else if hideOffscreen { web.setOnscreen(false) }
+        for p in panes where !p.isHidden {
+            guard let id = p.workspaceID, let canvas = canvases[id] else { continue }
+            let visible = p.scroll.documentVisibleRect
+            let tiny = p.scroll.magnification < 0.25
+            for v in canvas.nodeViews.values {
+                guard let web = v.content as? WebContent else { continue }
+                let on = sharing || (!tiny && v.frame.intersects(visible))
+                if on { if web.isPageHidden { web.setOnscreen(true) } }
+                else if hideOffscreen { web.setOnscreen(false) }
+            }
         }
     }
 
@@ -541,7 +599,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         // 지워진 작업공간의 캔버스는 버린다.
         let ids = Set(model.state.workspaces.map(\.id))
         for id in canvases.keys where !ids.contains(id) { canvases[id] = nil }
+        // 나눈 칸의 작업공간이 지워졌으면 남은 칸 하나로 돌아간다.
+        if isSplit, let gone = panes.firstIndex(where: { $0.workspaceID.map { !ids.contains($0) } ?? false }) {
+            closeSplit(keep: 1 - gone)
+        }
         if shownWorkspaceID != model.selectedWorkspace.id { showWorkspace(model.selectedWorkspace.id) }
+        updatePanes()
         sidePanel.reload()
         refreshGit()
     }
@@ -566,6 +629,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     private(set) lazy var webLinks = WebLinkOpener(controller: self)
 
     func showWorkspace(_ id: UUID) {
+        // 나눈 화면의 다른 칸에 이미 보이는 작업공간이면 그 칸으로 옮겨 간다(캔버스 하나는 한 칸에만 놓인다).
+        if let other = panes.firstIndex(where: { !$0.isHidden && $0.workspaceID == id }), other != activePane {
+            activatePane(other)
+            return
+        }
         // 가운데 단추로 끄는 중에 작업공간을 바꾸면 옛 캔버스가 끄기 상태와 손 모양 커서를 쥔 채 남았다.
         currentCanvas?.endPan()
         captureViewports()
@@ -590,6 +658,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         if chrome.selectedNodeID != c.selectedNodeID { chrome.selectedNodeID = c.selectedNodeID }
         sidePanel.selectedNodeID = c.selectedNodeID
         sidePanel.reload()
+        updatePanes()
     }
 
     /// 다른 작업공간의 콘솔로 갈 때, 작업공간을 보인 뒤 맞출 자리.
@@ -597,12 +666,282 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     /// 지금 보이는 위치·배율을 모델에 적는다.
     func captureViewports() {
-        guard let id = shownWorkspaceID, scrollView.documentView != nil else { return }
-        let vp = Viewport(center: scrollView.visibleCenter, zoom: scrollView.magnification)
-        if model.workspace(id)?.viewport != vp { model.mutateWorkspace(id) { $0.viewport = vp } }
+        for p in panes where !p.isHidden {
+            guard let id = p.workspaceID, p.scroll.documentView != nil else { continue }
+            let vp = Viewport(center: p.scroll.visibleCenter, zoom: p.scroll.magnification)
+            if model.workspace(id)?.viewport != vp { model.mutateWorkspace(id) { $0.viewport = vp } }
+        }
     }
 
     func windowDidResize(_ notification: Notification) {}
+
+    // MARK: 화면 밖 콘솔 미리보기(PIP)
+
+    /// 칸마다 하나(나누지 않았으면 0번만 쓴다).
+    private let pips = [TypingPip(), TypingPip()]
+    private var pipSingle: [NSLayoutConstraint] = []
+    private var pipSplit: [NSLayoutConstraint] = []
+    /// PIP 가 보여 주는 콘솔(칸 번호 순서).
+    private var pipNodes: [UUID?] = [nil, nil]
+    /// × 로 숨긴 콘솔. 그 콘솔에 다시 치면 풀린다.
+    private var pipDismissed: Set<UUID> = []
+    private var pipTimer: Timer?
+    private var pipCompact = false
+
+    /// 콘솔에 키를 쳤다. 치는 글은 PTY 를 돌아 조금 늦게 화면에 찍히므로 잠깐 뒤에 본다.
+    private func terminalTyped() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.updatePips(typed: true) }
+    }
+
+    /// 키를 친 콘솔이 화면에서 못 읽는 상태면 그 콘솔이 든 칸의 PIP 에 올린다. 한 번 뜬 PIP 는 초점이 다른 데로 가도
+    /// (다른 칸을 눌러도) 남고, × 를 누르거나 그 콘솔이 다시 읽을 수 있게 보이면 숨는다. 보드만 옮겨서는 새로 뜨지 않는다.
+    func updatePips(typed: Bool = false) {
+        if typed, let term = window?.firstResponder as? SymTerminalView,
+           let s = model.sessions.sessions.values.first(where: { $0.view === term }),
+           let ws = model.workspaceID(containing: s.nodeID),
+           let i = panes.firstIndex(where: { !$0.isHidden && $0.workspaceID == ws }) {
+            pipDismissed.remove(s.nodeID)
+            pipNodes[i] = s.nodeID
+        }
+        var any = false
+        for i in 0..<pips.count {
+            guard let id = pipNodes[i], !chrome.showingHome, !panes[i].isHidden, !pipDismissed.contains(id),
+                  let s = model.sessions.session(for: id), model.workspaceID(containing: id) == panes[i].workspaceID,
+                  !terminalReadable(s) else {
+                pipNodes[i] = nil
+                if !pips[i].isHidden { pips[i].isHidden = true }
+                continue
+            }
+            let name = model.node(id)?.title ?? ""
+            pips[i].show(title: name.isEmpty ? L("Off-screen console") : L("%@ · off screen", name), lines: s.cursorLines())
+            if pips[i].isHidden { pips[i].isHidden = false }
+            any = true
+        }
+        if any, pipTimer == nil {
+            // 보이는 동안 출력(답이 찍히는 것)도 따라가게 자주 다시 읽는다.
+            pipTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updatePips() }
+            }
+        } else if !any {
+            pipTimer?.invalidate()
+            pipTimer = nil
+        }
+    }
+
+    /// 나누기를 켜고 끌 때 PIP 자리와 폭을 바꾼다. 나눴으면 칸 폭에 맞춰 좁힌다.
+    private func layoutPips() {
+        NSLayoutConstraint.deactivate(isSplit ? pipSingle : pipSplit)
+        NSLayoutConstraint.activate(isSplit ? pipSplit : pipSingle)
+        for p in pips { p.setCompact(isSplit) }
+        updatePips()
+    }
+
+    /// 커서(치는 글이 찍히는 칸)가 보이는 칸 안에서 막대에 가리지 않고, 글자가 읽을 만한 크기인지.
+    /// 처음에는 콘솔 아래쪽 폭의 60% 가 보여야 보인다고 쳐서, 오른쪽이 창 끝·막대에 걸린 콘솔은 입력 줄이 보여도 PIP 가 떴다.
+    private func terminalReadable(_ s: TerminalSession) -> Bool {
+        guard let ws = model.workspaceID(containing: s.nodeID),
+              let pane = panes.first(where: { !$0.isHidden && $0.workspaceID == ws }),
+              let canvas = canvases[ws], let v = canvas.nodeViews[s.nodeID], !v.isHidden,
+              let content = window?.contentView else { return false }
+        if TerminalFont.current.pointSize * pane.scroll.magnification < 7 { return false }
+        let term = s.view.getTerminal()
+        let cur = term.getCursorLocation()
+        let b = s.view.bounds
+        guard term.rows > 0, term.cols > 0, b.width > 0, b.height > 0 else { return false }
+        let cellW = b.width / CGFloat(term.cols), cellH = b.height / CGFloat(term.rows)
+        let x = CGFloat(cur.x) * cellW
+        let y = s.view.isFlipped ? CGFloat(cur.y) * cellH : b.height - CGFloat(cur.y + 1) * cellH
+        // 커서 칸과 그 오른쪽 몇 글자(치는 글이 늘어날 자리)를 창 좌표로 본다.
+        let cell = s.view.convert(NSRect(x: x, y: y, width: cellW * 4, height: cellH), to: content)
+        // 칸에서 위 막대(70)·아래 막대(130)·왼쪽 도구 막대(80)·오른쪽 막대(70)를 뺀 곳이 보이는 자리다.
+        let paneRect = pane.convert(pane.bounds, to: content)
+        let left = paneRect.minX + (paneRect.minX < 1 ? 80 : 0)
+        let right = paneRect.maxX - (paneRect.maxX > content.bounds.width - 1 ? 70 : 0)
+        let seen = NSRect(x: left, y: paneRect.minY + 130, width: right - left, height: paneRect.height - 200)
+        return seen.contains(NSPoint(x: cell.minX, y: cell.midY))
+    }
+
+    // MARK: 좌우 분할
+
+    /// 보이는 칸의 캔버스(나누지 않았으면 하나).
+    private var visibleCanvases: [CanvasView] {
+        panes.filter { !$0.isHidden }.compactMap { $0.workspaceID.flatMap { canvases[$0] } }
+    }
+
+    /// hit 가 든 칸(보드 위에 뜬 막대·패널이면 nil).
+    private func pane(containing hit: NSView) -> BoardPane? {
+        panes.first { !$0.isHidden && hit.isDescendant(of: $0) }
+    }
+
+    /// 나눈 화면에서 hit 가 다른 칸 안이면 그 칸을 지금 칸으로 만든다.
+    private func activatePane(containing hit: NSView) {
+        guard isSplit, !chrome.showingHome, let p = pane(containing: hit), let i = panes.firstIndex(of: p), i != activePane else { return }
+        activatePane(i)
+    }
+
+    /// i 칸을 지금 칸으로. 모델의 고른 작업공간도 그 칸 것으로 바꿔 위쪽 막대·입력창이 따라오게 한다.
+    func activatePane(_ i: Int) {
+        guard isSplit, i != activePane, let id = panes[i].workspaceID else { return }
+        currentCanvas?.endPan()
+        captureViewports()
+        pendingFocus = nil
+        activePane = i
+        chrome.zoomPercent = Int((scrollView.magnification * 100).rounded())
+        let sel = currentCanvas?.selectedNodeID
+        if chrome.selectedNodeID != sel { chrome.selectedNodeID = sel }
+        sidePanel.selectedNodeID = sel
+        saveSplit()
+        if model.state.selectedWorkspaceID != id {
+            model.selectWorkspace(id)
+        } else {
+            updatePanes()
+            sidePanel.reload()
+        }
+        refreshGit()
+        scheduleFreezePass()
+    }
+
+    /// 폴더를 골라 오른쪽 칸에 연다.
+    func chooseSplitFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.message = L("Choose a folder for the right side")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openSplit(project: url.path)
+    }
+
+    /// 오른쪽 칸을 열어 path 프로젝트를 띄운다. 왼쪽 칸에 떠 있지 않은 그 프로젝트의 작업공간을 쓰고, 없으면 새로 만든다.
+    /// 오른쪽 칸이 지금 칸이 된다.
+    func openSplit(project path: String) {
+        guard !isSplit else { return }
+        if chrome.showingHome { setHome(false) }
+        currentCanvas?.endPan()
+        captureViewports()
+        let left = model.selectedWorkspace
+        NewTerminalDialog.lastCwd = path
+        panes[1].isHidden = false
+        splitView.place(ratio: CGFloat(Prefs.shared.string("split.ratio").flatMap(Double.init) ?? 0.5))
+        activePane = 1
+        if let ws = model.state.workspaces.first(where: { $0.projectPath == path && $0.id != left.id }) {
+            showWorkspace(ws.id)
+            model.selectWorkspace(ws.id)
+        } else {
+            // addWorkspace 가 고른 작업공간을 바꾸면 지금 칸(오른쪽)에 뜬다.
+            let n = model.state.workspaces.filter { $0.projectPath == path }.count + 1
+            let ws = model.addWorkspace(name: "Workspace \(n)")
+            model.mutateWorkspace(ws.id) { $0.projectPath = path }
+            if shownWorkspaceID != ws.id { showWorkspace(ws.id) }
+        }
+        centerNow(on: model.selectedWorkspace.id)
+        model.markActive(workspace: model.selectedWorkspace.id)
+        // 왼쪽 칸은 다시 맞추지 않는다. 스크롤 화면이 왼쪽 위를 지켜서, 보던 내용이 화면에서 그대로 남는다.
+        chrome.split = true
+        updatePanes()
+        saveSplit()
+        refreshGit()
+        scheduleFreezePass()
+        NotificationCenter.default.post(name: .workspacesChanged, object: nil)
+    }
+
+    /// 한 칸으로 돌아간다. keep 칸의 작업공간을 남긴다.
+    func closeSplit(keep: Int) {
+        guard isSplit else { return }
+        currentCanvas?.endPan()
+        captureViewports()
+        let keepID = panes[keep].workspaceID.flatMap { model.workspace($0)?.id } ?? model.selectedWorkspace.id
+        // 남는 칸의 내용이 화면에서 그대로 있게 한다. 칸 가운데가 창 가운데로 옮겨 가는 만큼 보는 가운데를 거꾸로 민다.
+        if keepID == panes[keep].workspaceID, let win = window?.contentView, win.bounds.width > 0 {
+            let p = panes[keep], mag = max(p.scroll.magnification, 0.01)
+            let paneMid = p.convert(NSPoint(x: p.bounds.midX, y: 0), to: win).x
+            let c = p.scroll.visibleCenter
+            pendingFocus = (keepID, Point(x: c.x + Double((win.bounds.midX - paneMid) / mag), y: c.y), mag)
+        }
+        for p in panes { p.scroll.documentView = nil; p.workspaceID = nil }
+        panes[1].isHidden = true
+        splitView.refresh()
+        panes[0].frame = splitView.bounds
+        activePane = 0
+        chrome.split = false
+        // 고르기를 바꾸기 전에 먼저 띄운다(바뀐 알림이 바로 오면 이미 보이는 것으로 친다).
+        showWorkspace(keepID)
+        centerNow(on: keepID)
+        if model.state.selectedWorkspaceID != keepID { model.selectWorkspace(keepID) }
+        updatePanes()
+        saveSplit()
+        refreshGit()
+        scheduleFreezePass()
+    }
+
+    /// 칸을 바꾼 직후 그 자리에서 바로 맞춘다. showWorkspace 는 배치가 끝난 뒤(다음 차례) 맞춰서,
+    /// 그 사이 한 프레임 동안 캔버스가 엉뚱한 자리(왼쪽 위 끝)에 보였다. 뒤따르는 맞춤은 같은 값이라 움직이지 않는다.
+    private func centerNow(on wsID: UUID) {
+        guard shownWorkspaceID == wsID else { return }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        if let f = pendingFocus, f.workspace == wsID {
+            scrollView.center(on: f.center, zoom: f.zoom)
+        } else if let vp = model.workspace(wsID)?.viewport {
+            scrollView.center(on: vp.center, zoom: vp.zoom)
+        }
+    }
+
+    /// 지난번에 나눠 두었으면 같은 두 작업공간으로 다시 나눈다.
+    private func restoreSplit() {
+        let ids = ["split.left", "split.right"].map { Prefs.shared.string($0).flatMap(UUID.init(uuidString:)) }
+        guard let l = ids[0], let r = ids[1], l != r, model.workspace(l) != nil, model.workspace(r) != nil else { return }
+        let active = Prefs.shared.string("split.active") == "1" ? 1 : 0
+        panes[1].isHidden = false
+        splitView.place(ratio: CGFloat(Prefs.shared.string("split.ratio").flatMap(Double.init) ?? 0.5))
+        // 왼쪽 칸에 지금 떠 있는 것을 비우고 저장한 대로 채운다.
+        panes[0].scroll.documentView = nil
+        panes[0].workspaceID = nil
+        activePane = 0
+        showWorkspace(l)
+        activePane = 1
+        showWorkspace(r)
+        activePane = active
+        chrome.split = true
+        chrome.zoomPercent = Int((scrollView.magnification * 100).rounded())
+        let sel = currentCanvas?.selectedNodeID
+        if chrome.selectedNodeID != sel { chrome.selectedNodeID = sel }
+        let id = active == 1 ? r : l
+        if model.state.selectedWorkspaceID != id { model.selectWorkspace(id) }
+        updatePanes()
+    }
+
+    private func saveSplit() {
+        Prefs.shared.set(isSplit ? panes[0].workspaceID?.uuidString : nil, for: "split.left")
+        Prefs.shared.set(isSplit ? panes[1].workspaceID?.uuidString : nil, for: "split.right")
+        Prefs.shared.set(isSplit ? String(activePane) : nil, for: "split.active")
+    }
+
+    /// 칸 상태와, 칸마다 노드들의 창 안 자리(디버그 시험용: 나누고 합칠 때 내용이 밀리는지 잰다).
+    func paneReport() -> String {
+        var lines = ["split=\(isSplit) active=\(activePane)"]
+        for (i, p) in panes.enumerated() where !p.isHidden {
+            let ws = p.workspaceID.flatMap { model.workspace($0) }
+            let f = p.convert(p.bounds, to: nil)
+            lines.append("pane\(i) ws=\(ws?.name ?? "-") proj=\(ws?.projectPath.map { ($0 as NSString).lastPathComponent } ?? "-") x=\(Int(f.minX)) w=\(Int(f.width)) mag=\(p.scroll.magnification)")
+            guard let id = p.workspaceID, let c = canvases[id] else { continue }
+            for n in (ws?.nodes ?? []).prefix(4) {
+                guard let v = c.nodeViews[n.id] else { continue }
+                let r = v.convert(v.bounds, to: nil)
+                lines.append("  node \(n.title.prefix(12)) win=(\(Int(r.minX)),\(Int(r.minY))) w=\(Int(r.width))")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// 칸마다 이름표(프로젝트 · 작업공간)와 지금 칸 표시를 고친다.
+    private func updatePanes() {
+        for (i, p) in panes.enumerated() {
+            let ws = p.workspaceID.flatMap { model.workspace($0) }
+            let project = ws?.projectPath.map { ($0 as NSString).lastPathComponent }
+            let title = [project, ws?.name].compactMap { $0 }.joined(separator: " · ")
+            p.setSplit(isSplit, active: i == activePane, title: title)
+        }
+        if pipCompact != isSplit { pipCompact = isSplit; layoutPips() }
+    }
 
     func windowWillClose(_ notification: Notification) { captureViewports() }
 
@@ -623,7 +962,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         for cv in canvases.values where !cv.ripples.isEmpty {
             cv.stopRipplesTypedInto { [model] in model.sessions.session(for: $0)?.lastUserKey }
         }
-        currentCanvas?.layoutGroups()
+        for c in visibleCanvases { c.layoutGroups() }
         StatusBeat.shared.tick &+= 1
         let pill = model.usage.pill
         if chrome.resetText != pill.text { chrome.resetText = pill.text }
@@ -689,14 +1028,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         homeHost.isHidden = !on
         // 세션 목록은 홈 화면 위에 남지 않게 닫는다(도구 막대도 홈에서는 숨는다).
         if on { hidePanel() }
-        scrollView.isHidden = on
+        splitView.isHidden = on
     }
 
     func goHome() { captureViewports(); setHome(true) }
 
     func openProject(_ path: String) {
         NewTerminalDialog.lastCwd = path
-        if let ws = model.state.workspaces.first(where: { $0.projectPath == path }) {
+        // 나눈 화면이면 다른 칸에 떠 있지 않은 작업공간을 먼저 고른다(그것뿐이면 그 칸으로 옮겨 간다).
+        let other = isSplit ? panes[1 - activePane].workspaceID : nil
+        if let ws = model.state.workspaces.first(where: { $0.projectPath == path && $0.id != other })
+            ?? model.state.workspaces.first(where: { $0.projectPath == path }) {
             model.selectWorkspace(ws.id)
         } else if let ws = model.state.workspaces.first(where: { $0.projectPath == nil && $0.nodes.isEmpty }) {
             // 처음 실행 때 생긴 빈 작업공간을 이 프로젝트에 쓴다.
@@ -1127,7 +1469,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
 
     func place(_ p: Placement, at point: Point) {
         let s = p.size
-        let isShape: Bool = { if case .shape = p { return true }; return false }()
+        // 도형·배경은 누른 자리가 가운데이고, 다른 것 위·아래에 겹쳐 두는 용도라 빈 자리로 밀지 않는다.
+        let isShape: Bool = { switch p { case .shape, .backdrop: return true; default: return false } }()
         let raw = Rect(x: point.x - s.width / 2, y: isShape ? point.y - s.height / 2 : point.y - 20, w: s.width, h: s.height)
         var placed = visiblePlacement(raw)
         // 글·도형은 다른 것 위에 덧붙이는 용도라 그대로 둔다. 나머지는 그룹 프레임·노드와 겹치면 가장 가까운 빈 자리로 민다.
@@ -1170,7 +1513,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                 $0.style = NodeStyle(fontSize: 20, font: "hand", align: "center")
                 $0.text = ""
             }
+        case .backdrop:
+            placeBackdrop(in: Rect(x: origin.x, y: origin.y, w: s.width, h: s.height))
         }
+        setTool(.select)
+    }
+
+    /// 배경 도구로 끌어 그린 자리에 색 배경을 깐다. 색은 이 보드에 아직 안 쓴 색부터.
+    func placeBackdrop(in r: Rect) {
+        let used = model.selectedWorkspace.nodes.filter { $0.kind == .backdrop }.compactMap(\.colorHex)
+        addNode(kind: .backdrop, size: CGSize(width: r.w, height: r.h), title: "Background", at: Point(x: r.x, y: r.y)) {
+            $0.colorHex = SessionBackdrop.nextColor(existing: used)
+        }
+        currentCanvas?.layoutLinks()
         setTool(.select)
     }
 

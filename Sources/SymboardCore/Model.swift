@@ -53,6 +53,8 @@ public enum NodeKind: String, Codable, Sendable, CaseIterable {
     case inspector
     case memory
     case document
+    /// 드래그로 그린 색 배경. 보드 맨 밑에 깔리고, 왼쪽 위 이름표로 옮긴다(안에 든 노드도 같이).
+    case backdrop
 }
 
 /// 글자·도형 노드의 겉모양. 비어 있는 값은 노드 종류의 기본값을 쓴다.

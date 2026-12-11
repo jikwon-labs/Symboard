@@ -13,6 +13,8 @@ enum Placement: Equatable {
     case orchestrator
     case calendar
     case shape(String)
+    /// 색 배경. 끌어서 크기를 정한다(웹 타일처럼), 그냥 누르면 기본 크기.
+    case backdrop
 
     /// 새 콘솔(claude·codex·셸)의 처음 크기. 클릭 배치와 addTerminal 기본값이 함께 쓴다.
     static let consoleSize = CGSize(width: 900, height: 580)
@@ -27,6 +29,7 @@ enum Placement: Equatable {
         case .web: return CGSize(width: 820, height: 600)
         case .orchestrator: return CGSize(width: 380, height: 500)
         case .calendar: return CGSize(width: 560, height: 470)
+        case .backdrop: return CGSize(width: 1200, height: 800)
         case .shape(let k): return k == "arrow" ? CGSize(width: 240, height: 60) : (k == "rect" ? CGSize(width: 220, height: 130) : CGSize(width: 180, height: 160))
         }
     }
@@ -57,6 +60,8 @@ final class ChromeModel: ObservableObject {
         get { zoom.percent }
         set { if zoom.percent != newValue { zoom.percent = newValue } }
     }
+    /// 보드를 좌우 두 칸으로 나눴는지(위쪽 막대 단추 표시).
+    @Published var split = false
     @Published var liveCount = 0
     @Published var workingCount = 0
     @Published var branch: String?

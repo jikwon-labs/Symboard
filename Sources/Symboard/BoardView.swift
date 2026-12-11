@@ -296,13 +296,6 @@ final class CanvasView: NSView {
         addSubview(v, positioned: .below, relativeTo: nil)
         return v
     }()
-    /// 세션 배경은 연결선보다도 아래, 보드 맨 밑에 깐다.
-    private lazy var backdropView: BackdropView = {
-        let v = BackdropView(frame: bounds)
-        addSubview(v, positioned: .below, relativeTo: linksView)
-        return v
-    }()
-    private var hasBackdropView = false
     /// 빈 곳을 끌어 이동할 때 직전 마우스 위치(창 좌표). 누른 순간의 원점에 기대면, 끄는 중에
     /// 배율이 바뀔 때(에이전트가 띄운 콘솔로 glide) 옛 화면의 왼쪽 위 모서리로 튀었다. 그래서 직전과의 차이만큼만 옮긴다.
     private var panLast: NSPoint?
@@ -647,7 +640,6 @@ final class CanvasView: NSView {
     func layoutLinks() {
         guard let ws = workspace else { return }
         syncWireRoles(ws)
-        layoutBackdrops(ws)
         func rect(_ id: UUID) -> NSRect? {
             if let g = groupViews[id] { return g.collapsed ? g.frame : g.bodyRect }
             guard let v = nodeViews[id], !v.isHidden else { return nil }
@@ -692,19 +684,6 @@ final class CanvasView: NSView {
         arrowsView.updateArrows(arrows, obstacles: obstacles)
     }
 
-    /// 배경 색이 붙은 세션마다 트리 노드(보이는 것만)를 감싼 배경을 맞춘다. 배경이 하나도 없으면 층을 만들지 않는다.
-    private func layoutBackdrops(_ ws: Workspace) {
-        let roots = ws.nodes.compactMap { n in n.backdropHex.map { (id: n.id, hex: $0) } }
-        if roots.isEmpty && !hasBackdropView { return }
-        hasBackdropView = true
-        let links = ws.links ?? []
-        let areas = SessionBackdrop.areas(roots: roots, links: links) { id in
-            guard let v = nodeViews[id], !v.isHidden else { return nil }
-            return Rect(x: v.frame.minX, y: v.frame.minY, w: v.frame.width, h: v.frame.height)
-        }
-        backdropView.update(areas)
-    }
-
     func setGroup(_ teamID: UUID, collapsed: Bool) {
         model.mutateWorkspace(workspaceID) { ws in
             if let i = ws.teams.firstIndex(where: { $0.id == teamID }) { ws.teams[i].collapsed = collapsed }
@@ -716,14 +695,17 @@ final class CanvasView: NSView {
     private func applyOrder(_ ws: Workspace) {
         var rank: [ObjectIdentifier: Int] = [:]
         for (i, n) in ws.nodes.enumerated() { if let v = nodeViews[n.id] { rank[ObjectIdentifier(v)] = i * 2 } }
+        // 색 배경은 연결선보다도 아래, 보드 맨 밑에 깐다(서로는 만든 순서대로).
+        for (i, n) in ws.nodes.enumerated() where n.kind == .backdrop {
+            if let v = nodeViews[n.id] { rank[ObjectIdentifier(v)] = -100_000 + i }
+        }
         // 눌러서 앞으로 가져온 노드는 맨 위를 지킨다. 예전에는 다음 노드 추가·삭제 때 모델 순서로 돌아가 다시 밑으로 깔렸다.
         // 모델 순서는 바꾸지 않는다(누를 때마다 되돌리기 기록이 생기지 않게).
         if let f = frontNodeID, let v = nodeViews[f] { rank[ObjectIdentifier(v)] = ws.nodes.count * 2 + 1 }
         // 다이어그램 화살표는 가장 위 도형·글자 바로 위, 콘솔 같은 창형 노드보다는 아래.
-        let topFlat = ws.nodes.enumerated().filter { NodeView.isHeaderless($0.element.kind) }.map { $0.offset * 2 }.max() ?? -2
+        let topFlat = ws.nodes.enumerated().filter { NodeView.isHeaderless($0.element.kind) && $0.element.kind != .backdrop }.map { $0.offset * 2 }.max() ?? -2
         let arrowRank = topFlat + 1
         let current = subviews.compactMap { v -> Int? in
-            if v is BackdropView { return -2 }
             if let l = v as? LinksView, l.isArrowLayer { return arrowRank }
             return rank[ObjectIdentifier(v)]
         }
@@ -734,7 +716,6 @@ final class CanvasView: NSView {
             let r = rb0.rank, arrowRank = rb0.arrow
             func rk(_ v: NSView) -> Int {
                 if v is InkOverlayView { return Int.max }
-                if v is BackdropView { return -2 }
                 if let l = v as? LinksView, l.isArrowLayer { return arrowRank }
                 return r[ObjectIdentifier(v)] ?? -1
             }
@@ -844,7 +825,8 @@ final class CanvasView: NSView {
                 NSColor.white.setFill(); dot.fill()
                 Theme.accent.setStroke(); dot.lineWidth = 1.5 / max(mag, 0.2); dot.stroke()
             }
-        } else if case .place(let p) = tool, let h = hoverPoint {
+        } else if case .place(let p) = tool, p != .backdrop, let h = hoverPoint {
+            // 배경은 끌어서 크기를 정하는 도구라 기본 크기 자리표시를 띄우지 않는다.
             let s = p.size
             // 실제로 놓는 자리(MainWindowController.place)와 같게: 도형은 가운데, 나머지는 위쪽 20pt.
             let isShape: Bool = { if case .shape = p { return true }; return false }()
@@ -944,7 +926,7 @@ final class CanvasView: NSView {
         window?.makeFirstResponder(self)
         select(nil)
         let p = convert(event.locationInWindow, from: nil)
-        if case .place(.web) = tool {
+        if tool == .place(.web) || tool == .place(.backdrop) {
             sizingDrag = (p, p)
             return
         }
@@ -1053,7 +1035,11 @@ final class CanvasView: NSView {
             needsDisplay = true
             let r = Self.rect(d.start, convert(event.locationInWindow, from: nil))
             // 거의 끌지 않았으면 클릭으로 보고 기본 크기로 놓는다.
-            if r.width < 24 && r.height < 24 {
+            if tool == .place(.backdrop) {
+                let o = CanvasGeometry.modelPoint(r.origin)
+                if r.width < 24 && r.height < 24 { controller?.place(.backdrop, at: CanvasGeometry.modelPoint(d.start)) }
+                else { controller?.placeBackdrop(in: Rect(x: o.x, y: o.y, w: max(r.width, 120), h: max(r.height, 80))) }
+            } else if r.width < 24 && r.height < 24 {
                 controller?.place(.web, at: CanvasGeometry.modelPoint(d.start))
             } else {
                 let o = CanvasGeometry.modelPoint(r.origin)
@@ -1078,7 +1064,8 @@ final class CanvasView: NSView {
             let r = Self.rect(m.start, convert(event.locationInWindow, from: nil))
             // 거의 끌지 않았으면 빈 곳 클릭(선택 해제는 mouseDown 에서 이미 했다).
             guard r.width >= 4 || r.height >= 4 else { return }
-            let ids = nodeViews.filter { !$0.value.isHidden && $0.value.frame.intersects(r) }.map(\.key)
+            // 색 배경은 사각형 안에 통째로 들어온 것만 고른다(배경 안에서 끌어 고를 때마다 배경까지 묶이지 않게).
+            let ids = nodeViews.filter { !$0.value.isHidden && ($0.value.isBackdrop ? r.contains($0.value.frame) : $0.value.frame.intersects(r)) }.map(\.key)
             mark(Set(ids))
         }
     }

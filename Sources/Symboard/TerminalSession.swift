@@ -22,6 +22,24 @@ final class SymTerminalView: TerminalView {
     /// 창에 놓였을 때(노드에 붙어 화면에 들어옴).
     var onMovedToWindow: (() -> Void)?
 
+    /// 입력기가 조합 중인 글(한글 등). 화면 줄에는 아직 없어서 PIP 미리보기가 커서 자리에 끼워 보인다.
+    private(set) var composing = ""
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        composing = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
+    override func unmarkText() {
+        composing = ""
+        super.unmarkText()
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        composing = ""
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
     /// 받은 출력 묶음 수. 축소 상태에서 덮어 둔 사진이 낡았는지 견줄 때 쓴다(성능 점검 6차).
     var outputCount = 0
 
@@ -313,6 +331,32 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
             lines.append(s)
         }
         return WorkerReport.inputDraft(screenLines: lines)
+    }
+
+    /// 커서 둘레의 화면 줄(화면 밖 콘솔 PIP 미리보기). 조합 중인 글은 커서 자리에 끼워 넣고, 위아래 빈 줄은 뺀다.
+    func cursorLines(above: Int = 9, below: Int = 3) -> [String] {
+        let term = view.getTerminal()
+        let cur = term.getCursorLocation()
+        let lo = max(0, cur.y - above), hi = min(term.rows - 1, cur.y + below)
+        guard lo <= hi else { return [] }
+        var out: [String] = []
+        for row in lo...hi {
+            var s = ""
+            let line = term.getLine(row: row)
+            let count = min(line?.count ?? 0, term.cols)
+            for col in 0..<count {
+                if row == cur.y, col == cur.x { s += view.composing }
+                guard let cd = line?[col], cd.width != 0 else { continue }  // 넓은 글자 뒤 칸
+                let ch = cd.getCharacter()
+                s.append(ch == "\u{0}" ? " " : ch)
+            }
+            if row == cur.y, cur.x >= count { s += String(repeating: " ", count: max(0, cur.x - count)) + view.composing }
+            while s.last == " " { s.removeLast() }
+            out.append(s)
+        }
+        while out.first?.isEmpty == true { out.removeFirst() }
+        while out.last?.isEmpty == true { out.removeLast() }
+        return out
     }
 
     /// 화면에 보이는 터미널 내용을 텍스트로.

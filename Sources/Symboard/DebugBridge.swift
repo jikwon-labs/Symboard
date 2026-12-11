@@ -345,6 +345,12 @@ final class DebugBridge {
             // 설정 창을 연다(13차 설정 줄 확인용).
             controller.openSettings()
             log.append("settings")
+        case "split":
+            // 좌우 분할 시험. path: 오른쪽에 띄울 폴더, off: 한 칸으로(keep: 남길 칸), pane: 지금 칸 바꾸기.
+            if cmd["off"] as? Bool ?? false { controller.closeSplit(keep: cmd["keep"] as? Int ?? controller.activePane) }
+            else if let i = cmd["pane"] as? Int { controller.activatePane(i) }
+            else if let p = cmd["path"] as? String { controller.openSplit(project: p) }
+            log.append(controller.paneReport())
         case "winshot":
             // 창 번호(실제 화면 캡처용, screencapture -l).
             for w in NSApp.windows where w.isVisible { log.append("win \(w.windowNumber) \(w.title)") }

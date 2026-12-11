@@ -87,7 +87,22 @@ final class NodeView: NSView {
     private let shield = MoveShieldView()
     private(set) var editing = false
 
-    static func isHeaderless(_ kind: NodeKind) -> Bool { [.text, .sticky, .image, .shape].contains(kind) }
+    static func isHeaderless(_ kind: NodeKind) -> Bool { [.text, .sticky, .image, .shape, .backdrop].contains(kind) }
+
+    /// 색 배경 노드. 이름표·크기 손잡이만 마우스를 받고, 나머지는 아래 보드로 지나간다.
+    var isBackdrop: Bool { content is BackdropNodeContent }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard isEnabledForHit else { return nil }
+        guard let bd = content as? BackdropNodeContent else { return super.hitTest(point) }
+        guard !isHidden, let sv = superview else { return nil }
+        let local = convert(point, from: sv)
+        guard bounds.contains(local) else { return nil }
+        if !resizeHandle.isHidden, resizeHandle.frame.contains(local) { return resizeHandle }
+        // 펜·지우개·놓기 도구일 때는 이름표도 보드에 넘긴다.
+        guard canvas?.tool == .select else { return nil }
+        return bd.tabRect.contains(bd.view.convert(local, from: self)) ? shield : nil
+    }
 
     static func make(node: BoardNode, model: AppModel) -> NodeView {
         let content: NodeContent
@@ -120,7 +135,8 @@ final class NodeView: NSView {
         if headerless {
             header.isHidden = true
             layer?.backgroundColor = NSColor.clear.cgColor
-            layer?.cornerRadius = 4
+            // 색 배경은 그린 상자와 같은 둥글기로 고른 테두리를 두른다.
+            layer?.cornerRadius = node.kind == .backdrop ? 22 : 4
             shield.nodeView = self
             addSubview(shield)
         }
@@ -168,9 +184,6 @@ final class NodeView: NSView {
     /// 사라지는 움직임 중에는 클릭을 받지 않는다.
     var isEnabledForHit = true
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        isEnabledForHit ? super.hitTest(point) : nil
-    }
 
     /// 자리로 미끄러지는 중이면 모델 맞추기가 frame 을 건드리지 않는다.
     var slidingUntil: Date?
@@ -289,7 +302,6 @@ final class NodeView: NSView {
             }
             linkItem.submenu = lsub
             menu.addItem(linkItem)
-            if model.node(nodeID)?.kind == .terminal { menu.addItem(backdropMenuItem(ws)) }
             let teamItem = NSMenuItem(title: L("Team"), action: nil, keyEquivalent: "")
             let sub = NSMenu()
             sub.addItem(ClosureMenuItem(title: L("None")) { [weak self] in self?.assignTeam(nil) })
@@ -338,40 +350,6 @@ final class NodeView: NSView {
             if w.links?.contains(where: { $0.from == nodeID && $0.to == target }) == true { return }
             w.links = (w.links ?? []) + [NodeLink(from: nodeID, to: target)]
         }
-        canvas?.layoutLinks()
-    }
-
-    /// 세션 배경 메뉴. 하위 콘솔에서 골라도 그 트리의 맨 위 콘솔에 붙인다.
-    private func backdropMenuItem(_ ws: Workspace) -> NSMenuItem {
-        let consoles = ws.nodes.filter { $0.kind == .terminal }.map { (id: $0.id, frame: $0.frame) }
-        let root = ConsoleOrder.root(of: nodeID, items: consoles, links: ws.links ?? [])
-        let current = ws.nodes.first { $0.id == root }?.backdropHex
-        let item = NSMenuItem(title: L("Session Background"), action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        let none = ClosureMenuItem(title: L("None")) { [weak self] in self?.setBackdrop(nil, root: root) }
-        none.state = current == nil ? .on : .off
-        sub.addItem(none)
-        sub.addItem(.separator())
-        for c in SessionBackdrop.colors {
-            let mi = ClosureMenuItem(title: L(c.name)) { [weak self] in self?.setBackdrop(c.hex, root: root) }
-            mi.image = Self.swatch(NSColor(hex: c.hex))
-            mi.state = current?.caseInsensitiveCompare(c.hex) == .orderedSame ? .on : .off
-            sub.addItem(mi)
-        }
-        item.submenu = sub
-        return item
-    }
-
-    private static func swatch(_ color: NSColor) -> NSImage {
-        NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
-            color.setFill()
-            NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3).fill()
-            return true
-        }
-    }
-
-    private func setBackdrop(_ hex: String?, root: UUID) {
-        model.mutateNode(root) { $0.backdropHex = hex }
         canvas?.layoutLinks()
     }
 
@@ -460,7 +438,16 @@ final class NodeView: NSView {
         moveAnchor = frame.origin
         userMoving = true
         companions = []
-        guard let canvas, isMarked else { return }
+        guard let canvas else { return }
+        // 색 배경을 옮기면 안에 통째로 든 노드도 같이 옮긴다.
+        if isBackdrop, !isMarked {
+            for (id, v) in canvas.nodeViews where id != nodeID && !v.isHidden && frame.contains(v.frame) {
+                v.userMoving = true
+                companions.append((v, v.frame.origin))
+            }
+            return
+        }
+        guard isMarked else { return }
         for id in canvas.markedNodeIDs where id != nodeID {
             guard let v = canvas.nodeViews[id], !v.isHidden else { continue }
             v.userMoving = true
@@ -850,6 +837,8 @@ final class MoveShieldView: NSView {
         nv.beginInteraction(keepMarks: true)
         if event.clickCount == 2 {
             dragStart = nil
+            // 색 배경의 이름표를 두 번 누르면 이름을 바꾼다.
+            if nv.isBackdrop { nv.rename(); return }
             nv.setEditing(true)
             return
         }

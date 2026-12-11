@@ -1,9 +1,10 @@
 import Foundation
 
-/// 세션(맨 위 콘솔과 그 콘솔이 띄운 하위 콘솔·넘겨주기 카드) 뒤에 까는 색 배경.
-/// 색은 맨 위 콘솔의 `backdropHex` 에 두고, 영역은 그릴 때마다 트리 노드를 감싸 새로 잡는다.
+/// 보드에 까는 색 배경.
+/// 지금은 사용자가 드래그로 그린 배경 노드(`NodeKind.backdrop`)다. 예전에는 콘솔 메뉴에서 색만 고르면 맨 위 콘솔의
+/// `backdropHex` 에 두고 그 세션 트리를 감싸 그렸는데, 그 값은 불러올 때 `migrate` 가 같은 자리의 배경 노드로 바꾼다.
 public enum SessionBackdrop {
-    /// 메뉴에 보이는 색. 이름은 화면 글 열쇠(Strings.swift ko 표).
+    /// 고를 수 있는 색. 이름은 화면 글 열쇠(Strings.swift ko 표).
     public static let colors: [(name: String, hex: String)] = [
         ("Blue", "#0A84FF"), ("Teal", "#30B0C7"), ("Green", "#34C759"),
         ("Orange", "#FF9F0A"), ("Pink", "#FF375F"), ("Purple", "#BF5AF2"),
@@ -40,5 +41,26 @@ public enum SessionBackdrop {
             guard let b = Rect.bounds(members(of: r.id, links: links).compactMap(rect)) else { return nil }
             return Area(root: r.id, hex: r.hex, rect: Rect(x: b.x - pad, y: b.y - pad, w: b.w + pad * 2, h: b.h + pad * 2))
         }
+    }
+
+    /// 새 배경의 기본 색. 이미 있는 배경과 겹치지 않게 다음 색을 고른다.
+    public static func nextColor(existing: [String]) -> String {
+        let used = Set(existing.map { $0.uppercased() })
+        return colors.first { !used.contains($0.hex.uppercased()) }?.hex ?? colors[existing.count % colors.count].hex
+    }
+
+    /// 예전 세션 배경(맨 위 콘솔의 backdropHex)을 그때 감싸던 자리의 배경 노드로 바꾼다. 바꿀 것이 없으면 그대로 돌려준다.
+    /// 배경 노드는 맨 앞에 넣는다(보드는 어차피 배경을 맨 밑에 그린다).
+    public static func migrate(_ ws: Workspace) -> Workspace {
+        let roots = ws.nodes.compactMap { n in n.backdropHex.map { (id: n.id, hex: $0) } }
+        guard !roots.isEmpty else { return ws }
+        var out = ws
+        let frames = Dictionary(ws.nodes.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
+        let made = areas(roots: roots, links: ws.links ?? []) { frames[$0] }.map { a in
+            BoardNode(kind: .backdrop, frame: a.rect, title: "Background", colorHex: a.hex)
+        }
+        for i in out.nodes.indices { out.nodes[i].backdropHex = nil }
+        out.nodes.insert(contentsOf: made, at: 0)
+        return out
     }
 }

@@ -49,7 +49,12 @@ final class AppModel: ObservableObject {
         self.store = store
         self.state = store.load()
         if state.selectedIndex == nil { state = .initial() }
+        // 예전 세션 배경(콘솔 메뉴에서 고른 색)을 같은 자리의 배경 노드로 바꾼다.
+        let migrated = state.workspaces.map(SessionBackdrop.migrate)
+        let changed = migrated != state.workspaces
+        if changed { state.workspaces = migrated }
         recordHistory()
+        if changed { saveSoon() }
     }
 
     var statusDirectory: URL { store.directory.appendingPathComponent("status", isDirectory: true) }
