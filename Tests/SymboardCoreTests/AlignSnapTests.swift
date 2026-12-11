@@ -72,4 +72,36 @@ import Testing
         #expect(r.rect.x == 100)
         #expect(r.guides.map(\.position) == [100, 200, 300])
     }
+
+    // MARK: 크기 조절
+
+    @Test func resizeSnapsBottomToNeighborBottomAndShowsSameHeight() {
+        // 오른쪽 옆 노드(위 가장자리 100 같음)에서 높이를 97 로 끌면 100 에 붙고, 아래 가장자리 점선과 높이 치수선이 뜬다.
+        let r = AlignSnap.resize(Rect(x: 400, y: 100, w: 150, h: 97), to: [other], threshold: 6)
+        #expect(r.rect == Rect(x: 400, y: 100, w: 150, h: 100))
+        #expect(r.guides.contains(Guide(axis: .horizontal, position: 200, from: 100, to: 550)))
+        #expect(r.guides.contains(Guide(axis: .vertical, position: 550, from: 100, to: 200, kind: .measure)))
+        #expect(r.guides.contains(Guide(axis: .vertical, position: 300, from: 100, to: 200, kind: .measure)))
+        // 폭(150)은 200 과 멀어 그대로, 폭 치수선 없음.
+        #expect(!r.guides.contains { $0.kind == .measure && $0.axis == .horizontal })
+    }
+
+    @Test func resizeMatchesSizeEvenWhenNotAligned() {
+        // 위 가장자리가 어긋난 노드라도 폭이 거의 같으면 폭을 맞춘다.
+        let r = AlignSnap.resize(Rect(x: 50, y: 500, w: 204, h: 60), to: [other], threshold: 6)
+        #expect(r.rect.w == 200)
+        #expect(r.guides.contains(Guide(axis: .horizontal, position: 560, from: 50, to: 250, kind: .measure)))
+        #expect(r.guides.contains(Guide(axis: .horizontal, position: 200, from: 100, to: 300, kind: .measure)))
+    }
+
+    @Test func resizeStaysWhenOutOfRangeOrBelowMinimum() {
+        let m = Rect(x: 400, y: 100, w: 150, h: 80)
+        let r = AlignSnap.resize(m, to: [other], threshold: 6)
+        #expect(r.rect == m)
+        #expect(r.guides.isEmpty)
+        #expect(AlignSnap.resize(m, to: [], threshold: 6).rect == m)
+        // 맞출 높이(100)가 최소 높이보다 작으면 붙지 않는다.
+        let small = AlignSnap.resize(Rect(x: 400, y: 100, w: 150, h: 97), to: [other], threshold: 6, minH: 120)
+        #expect(small.rect.h == 97)
+    }
 }

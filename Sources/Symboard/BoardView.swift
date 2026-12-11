@@ -479,36 +479,88 @@ final class CanvasView: NSView {
         return NSPoint(x: result.rect.x, y: result.rect.y)
     }
 
+    /// 크기가 같은 두 노드 옆에 긋는 치수선(실선, 양 끝 눈금). 점선과 굵기·무늬가 달라 층을 따로 둔다.
+    private lazy var measureLayer: CAShapeLayer = {
+        let l = CAShapeLayer()
+        l.fillColor = nil
+        l.strokeColor = Theme.accent.cgColor
+        l.zPosition = 10_000
+        l.actions = ["path": NSNull(), "position": NSNull(), "bounds": NSNull(), "hidden": NSNull(), "lineWidth": NSNull()]
+        l.isHidden = true
+        layer?.addSublayer(l)
+        return l
+    }()
+
+    /// 오른쪽 아래 손잡이로 `view` 를 `size` 로 바꾸려 할 때, 화면에 보이는 다른 노드와 가장자리 줄이 맞거나
+    /// 폭·높이가 같아지면 붙인 크기를 돌려주고 점선·치수선을 그린다. 붙는 거리와 Cmd 끄기는 `snappedOrigin` 과 같다.
+    func snappedSize(_ size: NSSize, for view: NodeView, minSize: NSSize, enabled: Bool) -> NSSize {
+        guard enabled else { clearGuides(); return size }
+        let mag = max(enclosingScrollView?.magnification ?? 1, 0.05)
+        let near = visibleRect.insetBy(dx: -40 / mag, dy: -40 / mag)
+        let others = nodeViews.values.filter { $0 !== view && !$0.isHidden && $0.frame.intersects(near) }
+            .map { Rect(x: $0.frame.minX, y: $0.frame.minY, w: $0.frame.width, h: $0.frame.height) }
+        let moving = Rect(x: view.frame.minX, y: view.frame.minY, w: size.width, h: size.height)
+        let result = AlignSnap.resize(moving, to: others, threshold: 6 / mag, minW: minSize.width, minH: minSize.height)
+        showGuides(result.guides, mag: mag)
+        return NSSize(width: result.rect.w, height: result.rect.h)
+    }
+
     func clearGuides() {
-        guard guideLayer.path != nil || !guideLayer.isHidden else { return }
-        guideLayer.path = nil
-        guideLayer.isHidden = true
+        for l in [guideLayer, measureLayer] where l.path != nil || !l.isHidden {
+            l.path = nil
+            l.isHidden = true
+        }
     }
 
     private func showGuides(_ guides: [AlignSnap.Guide], mag: CGFloat) {
-        guard !guides.isEmpty else { clearGuides(); return }
-        // 선은 노드 밖으로 조금 더 뻗는다.
+        // 점선은 노드 밖으로 조금 더 뻗는다.
         let over = 12 / mag
-        var segments: [(NSPoint, NSPoint)] = []
-        for g in guides {
+        var dashed: [(NSPoint, NSPoint)] = []
+        for g in guides where g.kind == .align {
             switch g.axis {
-            case .vertical: segments.append((NSPoint(x: g.position, y: g.from - over), NSPoint(x: g.position, y: g.to + over)))
-            case .horizontal: segments.append((NSPoint(x: g.from - over, y: g.position), NSPoint(x: g.to + over, y: g.position)))
+            case .vertical: dashed.append((NSPoint(x: g.position, y: g.from - over), NSPoint(x: g.position, y: g.to + over)))
+            case .horizontal: dashed.append((NSPoint(x: g.from - over, y: g.position), NSPoint(x: g.to + over, y: g.position)))
             }
         }
+        // 치수선은 변에서 바깥으로 조금 띄워 긋고, 양 끝에 짧은 눈금을 단다.
+        let gap = 8 / mag, tick = 4 / mag
+        var solid: [(NSPoint, NSPoint)] = []
+        for g in guides where g.kind == .measure {
+            switch g.axis {
+            case .vertical:
+                let x = g.position + gap
+                solid.append((NSPoint(x: x, y: g.from), NSPoint(x: x, y: g.to)))
+                solid.append((NSPoint(x: x - tick, y: g.from), NSPoint(x: x + tick, y: g.from)))
+                solid.append((NSPoint(x: x - tick, y: g.to), NSPoint(x: x + tick, y: g.to)))
+            case .horizontal:
+                let y = g.position + gap
+                solid.append((NSPoint(x: g.from, y: y), NSPoint(x: g.to, y: y)))
+                solid.append((NSPoint(x: g.from, y: y - tick), NSPoint(x: g.from, y: y + tick)))
+                solid.append((NSPoint(x: g.to, y: y - tick), NSPoint(x: g.to, y: y + tick)))
+            }
+        }
+        draw(dashed, in: guideLayer, mag: mag)
+        guideLayer.lineDashPattern = [NSNumber(value: Double(5 / mag)), NSNumber(value: Double(4 / mag))]
+        draw(solid, in: measureLayer, mag: mag)
+    }
+
+    private func draw(_ segments: [(NSPoint, NSPoint)], in l: CAShapeLayer, mag: CGFloat) {
+        guard let first = segments.first else {
+            if l.path != nil || !l.isHidden { l.path = nil; l.isHidden = true }
+            return
+        }
         // 캔버스가 아주 커서, 층을 선이 있는 곳에만 두고 그 안 좌표로 그린다.
-        var box = NSRect(origin: segments[0].0, size: .zero)
+        var box = NSRect(origin: first.0, size: .zero)
         for (a, b) in segments { box = box.union(NSRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))) }
         let path = CGMutablePath()
         for (a, b) in segments {
             path.move(to: CGPoint(x: a.x - box.minX, y: a.y - box.minY))
             path.addLine(to: CGPoint(x: b.x - box.minX, y: b.y - box.minY))
         }
-        guideLayer.frame = box
-        guideLayer.lineWidth = 1 / mag
-        guideLayer.lineDashPattern = [NSNumber(value: Double(5 / mag)), NSNumber(value: Double(4 / mag))]
-        guideLayer.path = path
-        guideLayer.isHidden = false
+        l.frame = box
+        l.lineWidth = 1 / mag
+        l.path = path
+        l.isHidden = false
     }
 
     // MARK: 그룹 프레임·연결선

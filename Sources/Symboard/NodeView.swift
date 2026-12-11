@@ -885,14 +885,18 @@ final class ResizeHandleView: NSView {
         let p = sv.convert(event.locationInWindow, from: nil)
         // 머리 줄이 없는 노드(글·스티커·이미지·도형)는 작게 둘 수 있다. 160×90 을 걸면 240×60 화살표를 늘리자마자 높이가 튀었다.
         let minSize = nv.headerless ? CGSize(width: 24, height: 16) : NodeView.minSize
-        nv.setFrameSize(NSSize(width: max(minSize.width, round(s0.width + p.x - p0.x)),
-                               height: max(minSize.height, round(s0.height + p.y - p0.y))))
+        let raw = NSSize(width: max(minSize.width, round(s0.width + p.x - p0.x)),
+                         height: max(minSize.height, round(s0.height + p.y - p0.y)))
+        // 옆 노드와 가장자리가 맞거나 크기가 같아지면 붙고 안내선이 보인다. Cmd 를 누르고 있으면 붙지 않는다.
+        let size = nv.canvas?.snappedSize(raw, for: nv, minSize: minSize, enabled: !event.modifierFlags.contains(.command)) ?? raw
+        nv.setFrameSize(size)
         nv.canvas?.layoutGroups()
     }
 
     override func mouseUp(with event: NSEvent) {
         nodeView?.userMoving = false
         if start != nil { nodeView?.commitFrame() }
+        nodeView?.canvas?.clearGuides()
         start = nil
     }
 
