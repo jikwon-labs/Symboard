@@ -1,1 +1,1 @@
-public enum Symboard { public static let version = "0.13.11" }
+public enum Symboard { public static let version = "0.13.12" }
