@@ -775,6 +775,21 @@ final class CanvasView: NSView {
         onSelect?(id)
     }
 
+    /// 고른 노드(끌어 고른 묶음이면 묶음 전체)를 화면 좌표로 dx, dy 만큼 옮기고 저장한다. 옮긴 노드가 없으면 false.
+    /// 되돌리기 기록은 모델이 잠깐 모아 남기므로 길게 눌러도 한 번에 되돌아간다.
+    func nudgeSelection(dx: CGFloat, dy: CGFloat) -> Bool {
+        let ids = markedNodeIDs.isEmpty ? Set([selectedNodeID].compactMap { $0 }) : markedNodeIDs
+        var moved = false
+        for id in ids {
+            guard let v = nodeViews[id], !v.isHidden else { continue }
+            v.setFrameOrigin(NSPoint(x: v.frame.minX + dx, y: v.frame.minY + dy))
+            v.commitFrame()
+            moved = true
+        }
+        if moved { layoutGroups() }
+        return moved
+    }
+
     /// 끌어 고르기 결과를 적용한다. 하나면 보통 선택, 둘 이상이면 테두리만 켜고 selectedNodeID 는 비운다.
     func mark(_ ids: Set<UUID>) {
         if ids.count <= 1 { select(ids.first); return }

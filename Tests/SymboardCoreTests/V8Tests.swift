@@ -222,6 +222,17 @@ import Testing
         }
     }
 
+    @Test func arrowKeysNudgeSelection() {
+        #expect(KeyInput.nudge(keyCode: 123, command: false, option: false, control: false, shift: false)! == (-1, 0))
+        #expect(KeyInput.nudge(keyCode: 124, command: false, option: false, control: false, shift: false)! == (1, 0))
+        #expect(KeyInput.nudge(keyCode: 125, command: false, option: false, control: false, shift: true)! == (0, 10))
+        #expect(KeyInput.nudge(keyCode: 126, command: false, option: false, control: false, shift: true)! == (0, -10))
+        #expect(KeyInput.nudge(keyCode: 123, command: true, option: false, control: false, shift: false) == nil)
+        #expect(KeyInput.nudge(keyCode: 124, command: false, option: true, control: false, shift: false) == nil)
+        #expect(KeyInput.nudge(keyCode: 0, command: false, option: false, control: false, shift: false) == nil)
+        #expect(all.contains("←  →  ↑  ↓"))
+    }
+
     @Test func noDuplicateRows() {
         let ids = ShortcutCatalog.sections.flatMap { $0.entries.map(\.id) }
         #expect(Set(ids).count == ids.count)

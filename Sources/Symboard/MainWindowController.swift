@@ -392,6 +392,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                     self.deleteMarked(Array(marked))
                     return nil
                 }
+                // 캔버스에 초점이 있을 때 방향키는 고른 노드(끌어 고른 묶음 포함)를 1pt, Shift 와 함께면 10pt 옮긴다.
+                // 콘솔·입력칸에 초점이 있으면 그쪽이 방향키를 받는다.
+                if self.window?.firstResponder === self.currentCanvas, let canvas = self.currentCanvas {
+                    let f = event.modifierFlags
+                    if let d = KeyInput.nudge(keyCode: event.keyCode, command: f.contains(.command), option: f.contains(.option),
+                                              control: f.contains(.control), shift: f.contains(.shift)),
+                       canvas.nudgeSelection(dx: d.dx, dy: d.dy) {
+                        return nil
+                    }
+                }
                 // 고른 노드가 하나면 글자·스티키·이미지만 지운다.
                 if [51, 117].contains(event.keyCode), self.window?.firstResponder === self.currentCanvas,
                    let id = self.currentCanvas?.selectedNodeID, let n = self.model.node(id), NodeView.isHeaderless(n.kind) {

@@ -173,6 +173,20 @@ public enum CanvasLayout {
 
 /// 키 입력 해석.
 public enum KeyInput {
+    /// 캔버스에서 방향키로 고른 노드를 옮길 거리(화면 좌표, 아래가 +y). 그냥 누르면 1, Shift 와 함께면 10.
+    /// 다른 바꿈 키(Cmd·Option·Ctrl)가 섞이거나 방향키가 아니면 nil.
+    public static func nudge(keyCode: UInt16, command: Bool, option: Bool, control: Bool, shift: Bool) -> (dx: Double, dy: Double)? {
+        guard !command, !option, !control else { return nil }
+        let step: Double = shift ? 10 : 1
+        switch keyCode {
+        case 123: return (-step, 0)   // ←
+        case 124: return (step, 0)    // →
+        case 125: return (0, step)    // ↓
+        case 126: return (0, -step)   // ↑
+        default: return nil
+        }
+    }
+
     /// 콘솔 안 macOS 터미널 관례 키(단어·줄 이동과 지우기)를 터미널에 보낼 바이트로.
     /// Option+←/→ 단어 이동(ESC b / ESC f), Cmd+←/→ 줄 처음·끝(Ctrl+A / Ctrl+E),
     /// Option+Backspace 앞 단어 지우기(ESC DEL), Cmd+Backspace 줄 처음까지 지우기(Ctrl+U), Shift+Enter 줄바꿈(ESC CR). 해당 없으면 nil.
