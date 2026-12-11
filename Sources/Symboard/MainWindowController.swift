@@ -392,13 +392,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
                     self.deleteMarked(Array(marked))
                     return nil
                 }
-                // 캔버스에 초점이 있을 때 방향키는 고른 노드(끌어 고른 묶음 포함)를 1pt, Shift 와 함께면 10pt 옮긴다.
-                // 콘솔·입력칸에 초점이 있으면 그쪽이 방향키를 받는다.
-                if self.window?.firstResponder === self.currentCanvas, let canvas = self.currentCanvas {
+                // 보드에 초점이 있으면(아무것도 초점을 갖지 않은 창 자체도) 방향키는 노드를 골랐어도 보드 시점을 80pt, Shift 와 함께면 400pt 옮긴다.
+                // 콘솔·입력칸·웹 페이지에 초점이 있으면 그쪽이 방향키를 받는다.
+                let fr = self.window?.firstResponder
+                if let canvas = self.currentCanvas, !self.chrome.showingHome, fr === canvas || fr == nil || fr === self.window {
                     let f = event.modifierFlags
-                    if let d = KeyInput.nudge(keyCode: event.keyCode, command: f.contains(.command), option: f.contains(.option),
-                                              control: f.contains(.control), shift: f.contains(.shift)),
-                       canvas.nudgeSelection(dx: d.dx, dy: d.dy) {
+                    if let d = KeyInput.pan(keyCode: event.keyCode, command: f.contains(.command), option: f.contains(.option),
+                                            control: f.contains(.control), shift: f.contains(.shift)) {
+                        canvas.panByKey(dx: d.dx, dy: d.dy)
                         return nil
                     }
                 }

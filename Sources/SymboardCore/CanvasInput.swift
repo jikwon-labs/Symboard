@@ -177,11 +177,11 @@ public enum CanvasLayout {
 
 /// 키 입력 해석.
 public enum KeyInput {
-    /// 캔버스에서 방향키로 고른 노드를 옮길 거리(화면 좌표, 아래가 +y). 그냥 누르면 1, Shift 와 함께면 10.
-    /// 다른 바꿈 키(Cmd·Option·Ctrl)가 섞이거나 방향키가 아니면 nil.
-    public static func nudge(keyCode: UInt16, command: Bool, option: Bool, control: Bool, shift: Bool) -> (dx: Double, dy: Double)? {
+    /// 방향키로 보드 시점을 옮길 거리(화면 좌표, 아래가 +y). 그냥 누르면 80, Shift 와 함께면 400.
+    /// 방향은 화면이 그쪽으로 가는 쪽이다(→ 를 누르면 보드의 오른쪽이 보인다). 다른 바꿈 키(Cmd·Option·Ctrl)가 섞이거나 방향키가 아니면 nil.
+    public static func pan(keyCode: UInt16, command: Bool, option: Bool, control: Bool, shift: Bool) -> (dx: Double, dy: Double)? {
         guard !command, !option, !control else { return nil }
-        let step: Double = shift ? 10 : 1
+        let step: Double = shift ? 400 : 80
         switch keyCode {
         case 123: return (-step, 0)   // ←
         case 124: return (step, 0)    // →

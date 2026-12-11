@@ -218,7 +218,7 @@ public enum Strings {
         "Pan the board, also over nodes": "보드 이동 (노드 위에서도)",
         "⌫ after drag-selecting": "끌어 고른 뒤 ⌫",
         "←  →  ↑  ↓": "←  →  ↑  ↓",
-        "Move the selected nodes (⇧ for 10 points)": "고른 노드 옮기기 (⇧ 와 함께면 10씩)",
+        "Move around the board (⇧ to go farther)": "보드 둘러보기 (⇧ 와 함께면 멀리)",
         "Delete everything selected (asks if consoles are included)": "고른 것 모두 삭제 (콘솔이 있으면 확인)",
         "Delete to the start of the line": "줄 처음까지 지우기",
         "Describe a diagram...": "다이어그램을 설명하세요...",

@@ -63,7 +63,7 @@ public enum ShortcutCatalog {
             Entry("⌘ N", "New workspace"),
             Entry("⌫  /  Delete", "Delete the selected text, sticky or image"),
             Entry("⌫ after drag-selecting", "Delete everything selected (asks if consoles are included)"),
-            Entry("←  →  ↑  ↓", "Move the selected nodes (⇧ for 10 points)"),
+            Entry("←  →  ↑  ↓", "Move around the board (⇧ to go farther)"),
             Entry("⌘ Z  /  ⇧⌘ Z", "Undo / redo (the text you are typing, else the board)"),
             Entry("⌘ S", "Save (studio)"),
             Entry("⌘ Enter", "Save (loop and memory forms)"),

@@ -222,14 +222,13 @@ import Testing
         }
     }
 
-    @Test func arrowKeysNudgeSelection() {
-        #expect(KeyInput.nudge(keyCode: 123, command: false, option: false, control: false, shift: false)! == (-1, 0))
-        #expect(KeyInput.nudge(keyCode: 124, command: false, option: false, control: false, shift: false)! == (1, 0))
-        #expect(KeyInput.nudge(keyCode: 125, command: false, option: false, control: false, shift: true)! == (0, 10))
-        #expect(KeyInput.nudge(keyCode: 126, command: false, option: false, control: false, shift: true)! == (0, -10))
-        #expect(KeyInput.nudge(keyCode: 123, command: true, option: false, control: false, shift: false) == nil)
-        #expect(KeyInput.nudge(keyCode: 124, command: false, option: true, control: false, shift: false) == nil)
-        #expect(KeyInput.nudge(keyCode: 0, command: false, option: false, control: false, shift: false) == nil)
+    @Test func arrowKeysPanBoard() {
+        #expect(KeyInput.pan(keyCode: 124, command: false, option: false, control: false, shift: false)! == (80, 0))
+        #expect(KeyInput.pan(keyCode: 126, command: false, option: false, control: false, shift: false)! == (0, -80))
+        #expect(KeyInput.pan(keyCode: 123, command: false, option: false, control: false, shift: true)! == (-400, 0))
+        #expect(KeyInput.pan(keyCode: 125, command: false, option: false, control: false, shift: true)! == (0, 400))
+        #expect(KeyInput.pan(keyCode: 125, command: true, option: false, control: false, shift: false) == nil)
+        #expect(KeyInput.pan(keyCode: 0, command: false, option: false, control: false, shift: false) == nil)
         #expect(all.contains("←  →  ↑  ↓"))
     }
 
