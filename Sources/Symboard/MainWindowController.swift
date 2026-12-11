@@ -998,7 +998,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         chrome.accountsOpen = false
         var spec = TerminalSpec(agent: agent, cwd: projectPath, profileID: p?.id)
         spec.profileID = p?.id
-        addTerminal(spec: spec, at: nil, applyActiveProfile: false)
+        addTerminal(spec: spec, at: nil, applyActiveProfile: false, focus: true)
     }
     // MARK: 전체 화면 프롬프트 편집(Cmd+Shift+E)
 
@@ -1126,7 +1126,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         switch p {
         case .agent(let id):
             let choice = AgentCatalog.choice(id: id) ?? AgentCatalog.shared.lastChoice
-            addTerminal(spec: choice.spec(cwd: projectPath), at: origin, size: s)
+            addTerminal(spec: choice.spec(cwd: projectPath), at: origin, size: s, focus: true)
         case .text:
             addNode(kind: .text, size: s, title: "Text", at: origin) { $0.text = ""; $0.style = NodeStyle(fontSize: 44, font: "hand") }
             if let id = currentCanvas?.selectedNodeID {
@@ -1504,7 +1504,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     func spawnQuick(count: Int) {
         let choice = AgentCatalog.shared.lastChoice
         if count == 1 {
-            addTerminal(spec: choice.spec(cwd: projectPath), at: nil)
+            addTerminal(spec: choice.spec(cwd: projectPath), at: nil, focus: true)
         } else {
             launchTeam(spec: choice.spec(cwd: projectPath), count: count, teamName: "Team", roles: [])
         }
@@ -1543,13 +1543,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         let ceo = spec.crew == Crew.ceo.rawValue
         // 보드 도구는 이름으로 콘솔을 찾으므로, CEO 가 이미 있으면 이름은 자동으로 짓는다.
         let taken = model.selectedWorkspace.nodes.contains { $0.kind == .terminal && $0.title.lowercased() == "ceo" }
-        addTerminal(spec: spec, at: point, title: ceo && !taken ? Crew.ceo.consoleName : nil, role: ceo ? Crew.ceo.label : nil)
+        addTerminal(spec: spec, at: point, title: ceo && !taken ? Crew.ceo.consoleName : nil, role: ceo ? Crew.ceo.label : nil, focus: true)
     }
 
     @discardableResult
     func addTerminal(spec: TerminalSpec, at point: Point?, size: CGSize = Placement.consoleSize,
                      title: String? = nil, teamID: UUID? = nil, role: String? = nil, applyActiveProfile: Bool = true,
-                     near: UUID? = nil, workspace: UUID? = nil) -> BoardNode {
+                     near: UUID? = nil, workspace: UUID? = nil, focus: Bool = false) -> BoardNode {
         var spec = spec
         // 새 콘솔은 그 CLI 에 고른 계정 프로필을 따른다.
         if applyActiveProfile, spec.profileID == nil, spec.agent == .claude || spec.agent == .codex {
@@ -1564,7 +1564,21 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         let shown = workspace == nil || workspace == shownWorkspaceID
         if shown { currentCanvas?.select(node.id) }
         if point == nil, shown { glideReveal([frame], zoomIn: true) }
+        if focus, shown { focusInput(node.id) }
         return node
+    }
+
+    /// 새 콘솔이 키보드 입력을 바로 받게 한다. 사람이 직접 연 콘솔에만 쓴다(에이전트가 띄운 콘솔은 입력을 뺏지 않는다).
+    /// 노드 뷰는 nodesChanged 를 받은 캔버스가 만드니, 아직 세션 뷰가 없으면 한 바퀴 뒤에 다시 본다.
+    private func focusInput(_ id: UUID, retry: Bool = true) {
+        if let t = model.sessions.session(for: id)?.view, t.window === window {
+            window?.makeFirstResponder(t)
+        } else if retry {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.currentCanvas?.selectedNodeID == id else { return }
+                self.focusInput(id, retry: false)
+            }
+        }
     }
 
     /// 자리를 정하지 않은 새 콘솔(묶음)의 자리: 기준 노드(near → 고른 노드 → 마지막 노드) 옆 빈 칸. 보드가 비었으면 화면 가운데.
