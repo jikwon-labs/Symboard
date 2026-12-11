@@ -1362,11 +1362,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
         return false
     }
 
-    /// Cmd+W. 고른 노드가 있으면 그 노드만 닫고(닫기 단추와 같음), 없으면 창을 닫는다.
+    /// Cmd+W. 끌어서 고른 노드들이 있으면 Delete 와 같이 지우고(콘솔이 섞이면 확인),
+    /// 고른 노드가 하나면 그 노드만 닫고(닫기 단추와 같음), 없으면 창을 닫는다.
     @objc func closeSelectionOrWindow(_ sender: Any?) {
         // 설정·첫 실행 창(NSPanel)은 메인 창이 되지 않아 Cmd+W 가 여기로 온다. 그 창을 닫는다(보드 노드를 지우지 않는다).
         if let key = NSApp.keyWindow, key !== window {
             key.performClose(sender)
+            return
+        }
+        if let marked = currentCanvas?.markedNodeIDs, !marked.isEmpty {
+            deleteMarked(Array(marked))
             return
         }
         if let id = currentCanvas?.selectedNodeID, let v = currentCanvas?.nodeViews[id] {
