@@ -773,6 +773,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     /// 오른쪽 막대 스튜디오 입구. 지금 프로젝트 폴더에 붙는다.
     func openStudio(tab: String) {
         let root = URL(fileURLWithPath: projectPath)
+        // 아래에서 열린 파일을 비우기 전에 고친 내용부터 저장한다. 예전에는 코드 스튜디오에서 고친 뒤 Markdown 단추를 누르면
+        // selected 를 먼저 비워 open() 의 저장이 건너뛰어졌고, 수정이 말없이 사라졌다.
+        studioState.save()
         if studioState.root != root { studioState.root = root; studioState.selected = nil; studioState.text = ""; studioState.savedText = "" }
         let kind = tab == "Docs" ? "Documents" : tab
         if studioState.kind == kind { closeStudio(); return }

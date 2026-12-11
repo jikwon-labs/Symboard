@@ -265,3 +265,40 @@ public enum KeepConsolesPrefs {
     public static func enabled(_ prefs: Prefs) -> Bool { prefs.string(key) != "off" }
     public static func setEnabled(_ on: Bool, _ prefs: Prefs) { prefs.set(on ? nil : "off", for: key) }
 }
+
+// MARK: - 입력 나누기·다시 붙기
+
+extension AgentdFrame {
+    /// 입력 한 조각이 프레임 한도(maxFrame)를 넘지 않게 나눈다. 넘으면 agentd 가 연결을 끊어 모든 콘솔이 끝난 것으로 보였다.
+    public static let inputChunk = 1024 * 1024
+
+    public static func inputFrames(id: UUID, bytes: Data, chunk: Int = inputChunk) -> [AgentdFrame] {
+        guard !bytes.isEmpty else { return [] }
+        var frames: [AgentdFrame] = []
+        var start = bytes.startIndex
+        while start < bytes.endIndex {
+            let end = bytes.index(start, offsetBy: chunk, limitedBy: bytes.endIndex) ?? bytes.endIndex
+            frames.append(AgentdFrame(.input, id: id, payload: Data(bytes[start..<end])))
+            start = end
+        }
+        return frames
+    }
+}
+
+/// 연결이 끊긴 뒤 다시 붙었을 때 앱 쪽 콘솔을 어떻게 할지.
+/// 예전에는 끊기면 agentd 가 살아 있어도 모든 콘솔을 끝난 것으로 처리하고 다시 붙지 않았다.
+public enum AgentdReconnect {
+    /// orphans: 끊길 때 돌고 있던 콘솔. agentd 목록에 있으면 다시 붙고(끝났으면 agentd 가 exit 를 알려 준다), 없으면 끝난 것으로 본다.
+    public static func plan(orphans: Set<UUID>, sessions: [AgentdSessionInfo]) -> (reattach: Set<UUID>, lost: Set<UUID>) {
+        let known = Set(sessions.map(\.id))
+        return (orphans.intersection(known), orphans.subtracting(known))
+    }
+
+    /// 짧은 사이에 너무 자주 끊기면(다시 붙자마자 또 끊김) 더 붙지 않는다.
+    public static let window: TimeInterval = 30
+    public static let maxTries = 3
+
+    public static func shouldTry(previous: [Date], now: Date) -> Bool {
+        previous.filter { now.timeIntervalSince($0) < window }.count < maxTries
+    }
+}

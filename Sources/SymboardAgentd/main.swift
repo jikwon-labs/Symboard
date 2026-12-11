@@ -195,6 +195,14 @@ final class Client {
         send(data)
     }
 
+    /// 붙을 때 보내는 지난 출력. 보낼 것이 이미 high 를 넘었으면 지금 쌓지 않고 밀림 복구(ESC c + ring)로 미룬다.
+    /// 예전에는 앱을 켤 때 콘솔 수십 개의 replay 가 한꺼번에 쌓여 64MB 를 넘으면 연결을 끊었다.
+    func sendReplay(_ ring: Data, session: UUID) {
+        guard !closed else { return }
+        if outbox.count > Self.highWater { lagging.insert(session); return }
+        send(AgentdFrame(.replay, id: session, payload: ring))
+    }
+
     func send(_ data: Data) {
         guard !closed else { return }
         outbox.append(data)
@@ -331,7 +339,7 @@ final class Daemon {
                 return
             }
             s.subscribers[ObjectIdentifier(c)] = c
-            c.send(AgentdFrame(.replay, id: f.id, payload: s.ring.data))
+            c.sendReplay(s.ring.data, session: f.id)
             if s.running {
                 if let p = s.atPrompt { c.send(AgentdFrame(.foreground, id: f.id, json: AgentdForeground(atPrompt: p))) }
             } else {

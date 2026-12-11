@@ -283,7 +283,7 @@ final class AppModel: ObservableObject {
         sessions.terminate(id)
         mutateWorkspace(wsID) { ws in
             ws.nodes.removeAll { $0.id == id }
-            ws.loops.removeAll { $0.nodeID == id }
+            ws.loops = ws.loops.compactMap { $0.removing(node: id) }
             ws.links?.removeAll { $0.from == id || $0.to == id }
         }
         NotificationCenter.default.post(name: .nodesChanged, object: wsID)

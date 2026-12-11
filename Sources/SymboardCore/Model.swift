@@ -345,6 +345,29 @@ public struct LoopRule: Codable, Equatable, Sendable, Identifiable {
         let ids = targetIDs ?? [nodeID]
         return ids.filter { terminals.contains($0) }
     }
+
+    /// 양식으로 고친 규칙에 원래 규칙의 켜짐·보낸 횟수를 이어 붙인다. 양식은 새 LoopRule 을 만들어(켜짐, 0회)
+    /// 예전에는 꺼 둔(또는 목표를 이뤄 꺼진) 루프가 문구만 고쳐 저장해도 다시 켜져 바로 보냈다.
+    public func keepingState(of old: LoopRule) -> LoopRule {
+        var r = self
+        r.enabled = old.enabled
+        r.runCount = old.runCount
+        return r
+    }
+
+    /// 노드 하나가 지워졌을 때 이 규칙이 어떻게 되는지. nil 이면 보낼 곳이 없어 규칙을 지운다.
+    /// "모든 콘솔" 규칙은 그대로 두고, 고른 콘솔 규칙은 그 콘솔만 뺀다. 예전에는 nodeID 만 보고 지워,
+    /// 대표로 들어간 콘솔 하나를 지우면 다른 콘솔에 걸린 루프까지 사라졌다.
+    public func removing(node id: UUID) -> LoopRule? {
+        if targetAll == true { return self }
+        guard let ids = targetIDs else { return nodeID == id ? nil : self }
+        var r = self
+        let rest = ids.filter { $0 != id }
+        guard let first = rest.first else { return nil }
+        r.targetIDs = rest
+        if r.nodeID == id { r.nodeID = first }
+        return r
+    }
 }
 
 public struct Workspace: Codable, Equatable, Sendable, Identifiable {

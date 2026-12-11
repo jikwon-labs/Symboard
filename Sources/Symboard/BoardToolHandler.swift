@@ -189,6 +189,10 @@ extension MainWindowController {
                 return
             }
             guard !text.isEmpty, let s = model.sessions.session(for: n.id) else { reply("Nothing to send or console not running", true); return }
+            // 권한 질문 등 사용자를 기다리는 콘솔에 글과 Enter 를 넣으면 기본 선택(Yes)이 골라질 수 있다. 보관·새 콘솔 경로와 같이 막는다.
+            if model.sessions.status(of: n.id) == .waiting {
+                reply("\(n.title) is waiting for the user, so nothing was sent. Try again later.", false); return
+            }
             // 이 일이 끝나면 처음 연 콘솔이 아니라 보낸 콘솔(caller)에 알린다.
             workerReports.noteSent(worker: n.id, by: caller)
             s.sendText(text, submit: true)

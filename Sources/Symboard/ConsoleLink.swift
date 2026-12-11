@@ -167,12 +167,13 @@ final class RemoteLink: ConsoleLink {
         }
         running = true
         atPrompt = nil
+        host.spawning(id)
         host.send(AgentdFrame(.spawn, id: id, json: spec))
     }
 
     func send(_ bytes: ArraySlice<UInt8>) {
         guard running else { return }
-        host.send(AgentdFrame(.input, id: id, payload: Data(bytes)))
+        for f in AgentdFrame.inputFrames(id: id, bytes: Data(bytes)) { host.send(f) }
     }
 
     func resize(cols: Int, rows: Int) {
@@ -208,7 +209,15 @@ final class RemoteLink: ConsoleLink {
         }
     }
 
-    /// agentd 연결이 끊겼다(agentd 가 죽었다). 프로세스도 같이 끝났다.
+    /// 연결이 끊겼다가 다시 붙었을 때. 화면을 지우고(ESC c) 지난 출력을 다시 받는다. 그 사이 끝났으면 agentd 가 exit 를 보낸다.
+    func reattach() {
+        guard running else { return }
+        atPrompt = nil
+        onData?(ArraySlice([0x1b, 0x63]), true)
+        host.send(AgentdFrame(.attach, id: id))
+    }
+
+    /// agentd 연결이 끊기고 다시 붙지 못했다(agentd 가 죽었다). 프로세스도 같이 끝났다.
     func lost() {
         guard running else { return }
         running = false
@@ -370,6 +379,7 @@ final class AgentdHost {
     private func adopt(_ cfd: Int32, sessions: [AgentdSessionInfo]) {
         fd = cfd
         if initialSessions.isEmpty { initialSessions = sessions }
+        lastSessions = sessions
         reader = AgentdFrameReader()
         outbox = Data()
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
@@ -426,9 +436,38 @@ final class AgentdHost {
         teardown()
     }
 
+    /// 끊길 때 돌고 있던 콘솔. 다시 붙으면 agentd 목록과 맞춰 다시 붙이거나 끝난 것으로 처리한다.
+    private var orphans = Set<UUID>()
+    private var reconnectTimes: [Date] = []
+    private var reconnectScheduled = false
+    /// 가장 최근 연결 때 agentd 가 알려 준 콘솔 목록.
+    private var lastSessions: [AgentdSessionInfo] = []
+
+    /// 새로 띄우는 콘솔은 다시 붙기 대상이 아니다(같은 id 로 새 프로세스를 띄운다).
+    func spawning(_ id: UUID) { orphans.remove(id) }
+
     private func disconnect() {
         teardown()
-        for w in links.values { w.link?.lost() }
+        orphans.formUnion(links.compactMap { $0.value.link?.running == true ? $0.key : nil })
+        // 끊긴 자리(읽기·쓰기 처리 안)에서 바로 다시 붙지 않고 다음 차례에 붙는다.
+        guard !reconnectScheduled else { return }
+        reconnectScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.reconnect() }
+        }
+    }
+
+    /// agentd 가 살아 있으면 다시 붙고, 끊길 때 돌던 콘솔을 다시 붙인다. 죽었으면(목록에 없으면) 끝난 것으로 알린다.
+    private func reconnect() {
+        reconnectScheduled = false
+        let now = Date()
+        let canTry = AgentdReconnect.shouldTry(previous: reconnectTimes, now: now)
+        reconnectTimes = reconnectTimes.filter { now.timeIntervalSince($0) < AgentdReconnect.window } + [now]
+        let ok = canTry && ensureConnected()
+        let plan = AgentdReconnect.plan(orphans: orphans, sessions: ok ? lastSessions : [])
+        orphans = []
+        for id in plan.reattach { links[id]?.link?.reattach() }
+        for id in plan.lost { links[id]?.link?.lost() }
     }
 
     private func teardown() {

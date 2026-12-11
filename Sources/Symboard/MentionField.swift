@@ -184,7 +184,7 @@ final class MentionTextField: NSTextField, NSTextFieldDelegate {
                 ed.unmarkText()
             }
             guard ed.string != text, !ed.hasMarkedText() else { return }
-            ed.string = text
+            replacingText { ed.replaceAll(with: text) }
             ed.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             restyle()
             state?.close()
@@ -253,7 +253,7 @@ final class MentionTextField: NSTextField, NSTextFieldDelegate {
         if window?.firstResponder !== activeEditor { window?.makeFirstResponder(self) }
         guard let ed = activeEditor else { return }
         let r = Mention.insert(state.options[state.selected].name, into: ed.string, replacing: a.range)
-        ed.string = r.text
+        replacingText { ed.replaceAll(with: r.text) }
         ed.setSelectedRange(NSRange(location: r.cursor, length: 0))
         state.close()
         onText(r.text)
@@ -262,7 +262,16 @@ final class MentionTextField: NSTextField, NSTextFieldDelegate {
 
     // MARK: NSTextFieldDelegate
 
+    /// 코드가 글을 통째로 바꾸는 동안에는 글 바뀜 알림을 처리하지 않는다(부르는 쪽이 이어서 정리한다).
+    private var replacing = false
+    private func replacingText(_ body: () -> Void) {
+        replacing = true
+        defer { replacing = false }
+        body()
+    }
+
     func controlTextDidChange(_ obj: Notification) {
+        guard !replacing else { return }
         onText(stringValue)
         restyle()
         refreshList()
@@ -343,6 +352,20 @@ final class MentionEditor: NSTextView {
         ed.isAutomaticQuoteSubstitutionEnabled = false
         ed.isAutomaticDashSubstitutionEnabled = false
         return ed
+    }
+
+    /// 글 전체를 되돌리기 기록에 남기며 바꾼다. `string =` 으로 바꾸면 기록은 남지 않고 예전 타이핑 기록만 남아,
+    /// 보낸 뒤 Cmd+Z 를 누르면 없는 범위를 되돌리려다 NSRangeException 으로 죽었다.
+    func replaceAll(with text: String) {
+        let full = NSRange(location: 0, length: (string as NSString).length)
+        breakUndoCoalescing()
+        if shouldChangeText(in: full, replacementString: text) {
+            replaceCharacters(in: full, with: text)
+            didChangeText()
+        } else {
+            string = text
+            undoManager?.removeAllActions(withTarget: self)
+        }
     }
 }
 

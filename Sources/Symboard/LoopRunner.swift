@@ -50,7 +50,7 @@ final class LoopRunner: ObservableObject {
     }
 
     func replace(_ rule: LoopRule) {
-        mutate(rule.id) { $0 = rule }
+        mutate(rule.id) { $0 = rule.keepingState(of: $0) }
         reset(rule.id)
         refreshRows()
     }
