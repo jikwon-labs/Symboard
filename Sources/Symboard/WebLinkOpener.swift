@@ -25,14 +25,26 @@ final class WebLinkOpener {
 
     // MARK: 클릭
 
-    /// 콘솔 줄에서 Cmd+클릭한 자리. 주소가 아니면 아무것도 하지 않는다.
+    /// 콘솔 줄에서 Cmd+클릭한 자리. 그림 경로 → 이미지 타일, 있는 파일·폴더 경로 → Finder, 주소 → 웹 타일 순으로 본다.
     func commandClick(text: String, index: Int, in consoleID: UUID, external: Bool) {
         if let path = ConsoleImageLinks.path(at: index, in: text) {
             openImage(path, from: consoleID, external: external)
             return
         }
-        guard let url = ConsoleWebLinks.url(at: index, in: text, known: known[consoleID] ?? []) else { return }
-        open(url, from: consoleID, external: external)
+        // 실제로 있는 경로만 Finder 로. 없으면 `/content` 같은 주소 조각일 수 있어 웹 주소로 넘긴다.
+        let path = ConsoleImageLinks.filePath(at: index, in: text)
+        if let path, FileManager.default.fileExists(atPath: path) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            return
+        }
+        if let url = ConsoleWebLinks.url(at: index, in: text, known: known[consoleID] ?? []) {
+            open(url, from: consoleID, external: external)
+            return
+        }
+        // 폴더가 둘 이상 든 경로인데 없으면(임시 폴더가 지워진 경우 등) 알린다. `/always` 같은 한 마디는 조용히 둔다.
+        if let path, path.dropFirst().contains("/") {
+            controller.chrome.flash(String(format: L("File not found: %@"), (path as NSString).lastPathComponent))
+        }
     }
 
     /// external 이면 기본 브라우저, 아니면 콘솔과 이은 웹 타일.

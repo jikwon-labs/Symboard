@@ -32,4 +32,19 @@ import Testing
         #expect(ConsoleImageLinks.path(at: 3, in: "see /a.png", home: home) == nil)
         #expect(ConsoleImageLinks.path(at: 99, in: "/a.png", home: home) == nil)
     }
+
+    @Test func filePathTakesAnyAbsolutePath() {
+        func file(_ line: String, at needle: String) -> String? {
+            let idx = line.distance(from: line.startIndex, to: line.range(of: needle)!.lowerBound)
+            return ConsoleImageLinks.filePath(at: idx, in: line, home: home)
+        }
+        // 그림이 아닌 파일·폴더도, 다듬는 규칙은 그림 경로와 같다.
+        #expect(file("근거는 `/a/b/content-view.tsx:48` 에서", at: "content") == "/a/b/content-view.tsx")
+        #expect(file("폴더 ~/Documents/side/ 확인", at: "side") == "/Users/me/Documents/side/")
+        #expect(file("/private/tmp/shot.png", at: "shot") == "/private/tmp/shot.png")
+        // 상대 경로·주소는 아니다.
+        #expect(file("see src/app.ts", at: "app") == nil)
+        #expect(file("open localhost:3100/content", at: "content") == nil)
+        #expect(file("https://x.com/a", at: "x.com") == nil)
+    }
 }
