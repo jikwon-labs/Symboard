@@ -486,12 +486,30 @@ final class NodeView: NSView {
 
     /// 끌어서 옮긴다. 옆 노드와 줄이 맞으면 그 줄에 붙고 점선이 보인다. Cmd 를 누르고 있으면 붙지 않는다.
     /// 같이 끌리는 노드는 이 노드가 움직인 만큼 똑같이 옮긴다(붙기는 끄는 노드 하나만 본다).
-    func moveSnapping(to origin: NSPoint, event: NSEvent) {
+    func moveSnapping(to origin: NSPoint, snap: Bool) {
         let moving = Set(companions.map { ObjectIdentifier($0.0) })
-        let snapped = canvas?.snappedOrigin(origin, for: self, excluding: moving, enabled: !event.modifierFlags.contains(.command)) ?? origin
+        let snapped = canvas?.snappedOrigin(origin, for: self, excluding: moving, enabled: snap) ?? origin
         setFrameOrigin(snapped)
         let dx = snapped.x - moveAnchor.x, dy = snapped.y - moveAnchor.y
         for (v, o) in companions { v.setFrameOrigin(NSPoint(x: o.x + dx, y: o.y + dy)) }
+    }
+
+    /// 머리 줄·가림막을 끄는 중에 부른다. start·origin 은 누를 때의 포인터(보드 좌표)와 노드 자리.
+    /// 포인터를 따라 옮기고, 포인터가 보드 가장자리에 닿으면 화면을 그쪽으로 밀면서 노드도 계속 따라가게 한다.
+    /// 예전에는 화면 끝에서 멈춰 놓고 화면을 옮긴 뒤 다시 끌어야 했다. 밀기는 손잡이의 mouseUp 에서 멈춘다.
+    /// groups: 그룹 안 콘솔일 수 있으면 그룹 틀까지 맞춘다(그룹 틀이 선도 다시 긋는다).
+    func followDrag(start: NSPoint, origin: NSPoint, event: NSEvent, groups: Bool) {
+        let step = { [weak self] (inWindow: NSPoint, snap: Bool) in
+            guard let self, let sv = self.superview else { return }
+            let p = sv.convert(inWindow, from: nil)
+            self.moveSnapping(to: NSPoint(x: round(origin.x + p.x - start.x), y: round(origin.y + p.y - start.y)), snap: snap)
+            if groups || self.movesCompanions { self.canvas?.layoutGroups() } else { self.canvas?.layoutLinks() }
+        }
+        // Cmd 를 누르고 있으면 붙지 않는다. 화면이 밀릴 때는 이벤트가 없으므로 지금 눌린 키를 본다.
+        step(event.locationInWindow, !event.modifierFlags.contains(.command))
+        canvas?.startEdgeScroll(margin: CGFloat(CanvasInput.moveEdgeMargin)) { p in
+            step(p, !NSEvent.modifierFlags.contains(.command))
+        }
     }
 
     func commitFrame() {
@@ -721,14 +739,13 @@ final class NodeHeaderView: NSView {
     private var moved = false
 
     override func mouseDragged(with event: NSEvent) {
-        guard let nv = nodeView, let (start, origin) = dragStart, let sv = nv.superview else { return }
-        let p = sv.convert(event.locationInWindow, from: nil)
+        guard let nv = nodeView, let (start, origin) = dragStart else { return }
         moved = true
-        nv.moveSnapping(to: NSPoint(x: round(origin.x + p.x - start.x), y: round(origin.y + p.y - start.y)), event: event)
-        nv.canvas?.layoutGroups()
+        nv.followDrag(start: start, origin: origin, event: event, groups: true)
     }
 
     override func mouseUp(with event: NSEvent) {
+        nodeView?.canvas?.stopEdgeScroll()
         if dragStart != nil { nodeView?.finishMove(moved: moved) } else { nodeView?.userMoving = false }
         nodeView?.canvas?.clearGuides()
         dragStart = nil
@@ -840,15 +857,14 @@ final class MoveShieldView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let nv = nodeView, let (start, origin) = dragStart, let sv = nv.superview else { return }
-        let p = sv.convert(event.locationInWindow, from: nil)
+        guard let nv = nodeView, let (start, origin) = dragStart else { return }
         moved = true
-        nv.moveSnapping(to: NSPoint(x: round(origin.x + p.x - start.x), y: round(origin.y + p.y - start.y)), event: event)
-        // 같이 끌리는 노드가 그룹 안 콘솔일 수 있어 그룹 틀까지 맞춘다(그룹 틀이 선도 다시 긋는다).
-        if nv.movesCompanions { nv.canvas?.layoutGroups() } else { nv.canvas?.layoutLinks() }
+        // 같이 끌리는 노드가 그룹 안 콘솔일 수 있어 그때는 그룹 틀까지 맞춘다(followDrag 가 본다).
+        nv.followDrag(start: start, origin: origin, event: event, groups: false)
     }
 
     override func mouseUp(with event: NSEvent) {
+        nodeView?.canvas?.stopEdgeScroll()
         if dragStart != nil { nodeView?.finishMove(moved: moved) } else { nodeView?.userMoving = false }
         nodeView?.canvas?.clearGuides()
         dragStart = nil

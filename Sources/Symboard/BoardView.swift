@@ -310,6 +310,8 @@ final class CanvasView: NSView {
     private var marquee: (start: NSPoint, current: NSPoint)?
     /// 범위 선택 중 가장자리 밀기 타이머.
     private var edgeScroll: Timer?
+    /// 가장자리 밀기로 화면이 움직일 때마다 부를 일(끄는 대상을 포인터에 다시 맞춘다).
+    private var edgeScrollFollow: ((NSPoint) -> Void)?
     /// 끌어서 고른 노드들(둘 이상일 때). 하나만 걸리면 보통 선택(selectedNodeID)으로 돌린다.
     private(set) var markedNodeIDs: Set<UUID> = []
     private var currentStroke: [Point]?
@@ -994,24 +996,34 @@ final class CanvasView: NSView {
             let next = (start: m.start, current: convert(event.locationInWindow, from: nil))
             marquee = next
             invalidateMarquee(m, next)
-            startEdgeScroll()
+            startEdgeScroll { [weak self] inWindow in
+                guard let self, let m = self.marquee else { return }
+                let next = (start: m.start, current: self.convert(inWindow, from: nil))
+                self.marquee = next
+                self.invalidateMarquee(m, next)
+            }
         }
     }
 
-    /// 범위 선택 중 포인터가 보드 가장자리를 넘어가 있으면 그쪽으로 화면을 민다(속도는 CanvasInput.edgeScrollSpeed 로 묶는다).
-    /// 포인터가 멈춰 있어도 밀리도록 타이머로 돈다. 선택이 끝나면 멈춘다.
-    private func startEdgeScroll() {
+    /// 끄는 중 포인터가 보드 가장자리에 닿거나 넘어가 있으면 그쪽으로 화면을 민다(속도는 CanvasInput.edgeScrollSpeed 로 묶는다).
+    /// 포인터가 멈춰 있어도 밀리도록 타이머로 돈다. 화면을 민 뒤에는 follow 에 지금 포인터 자리(창 좌표)를 넘겨,
+    /// 범위 선택 사각형이나 끌리는 노드가 포인터를 따라오게 한다. 끄는 쪽이 mouseUp 에서 stopEdgeScroll 로 멈춘다.
+    /// margin: 가장자리 안쪽 몇 pt 부터 밀지. 창이 화면을 꽉 채우면 포인터가 창 밖으로 나갈 수 없어서, 노드 옮기기는 안쪽부터 민다.
+    func startEdgeScroll(margin: CGFloat = 0, follow: @escaping (NSPoint) -> Void) {
+        edgeScrollFollow = follow
         guard edgeScroll == nil else { return }
         var last = ProcessInfo.processInfo.systemUptime
         edgeScroll = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] t in
             MainActor.assumeIsolated {
-                guard let self, self.edgeScroll === t, let m = self.marquee, let window = self.window,
-                      let sv = self.enclosingScrollView else { t.invalidate(); self?.edgeScroll = nil; return }
+                // mouseUp 을 못 받고 끝난 끌기(다른 창이 마우스를 가져감 등)에서도 계속 밀지 않게, 왼쪽 단추가 떼어졌으면 멈춘다.
+                guard let self, self.edgeScroll === t, let follow = self.edgeScrollFollow, let window = self.window,
+                      let sv = self.enclosingScrollView, NSEvent.pressedMouseButtons & 1 != 0
+                else { t.invalidate(); self?.stopEdgeScroll(); return }
                 let now = ProcessInfo.processInfo.systemUptime
                 let dt = min(now - last, 0.05)
                 last = now
                 let inWindow = window.mouseLocationOutsideOfEventStream
-                let p = sv.convert(inWindow, from: nil), b = sv.bounds
+                let p = sv.convert(inWindow, from: nil), b = sv.bounds.insetBy(dx: margin, dy: margin)
                 func speed(_ low: CGFloat, _ high: CGFloat) -> CGFloat {
                     CGFloat(CanvasInput.edgeScrollSpeed(past: Double(high))) - CGFloat(CanvasInput.edgeScrollSpeed(past: Double(low)))
                 }
@@ -1027,18 +1039,17 @@ final class CanvasView: NSView {
                 guard to != origin else { return }
                 clip.scroll(to: to)
                 sv.reflectScrolledClipView(clip)
-                let next = (start: m.start, current: self.convert(inWindow, from: nil))
-                self.marquee = next
-                self.invalidateMarquee(m, next)
+                follow(inWindow)
             }
         }
         // 끄는 중의 런루프 모드에서도 돌게 한다.
         if let t = edgeScroll { RunLoop.main.add(t, forMode: .common) }
     }
 
-    private func stopEdgeScroll() {
+    func stopEdgeScroll() {
         edgeScroll?.invalidate()
         edgeScroll = nil
+        edgeScrollFollow = nil
     }
 
     override func mouseUp(with event: NSEvent) {

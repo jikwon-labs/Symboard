@@ -138,10 +138,18 @@ final class GroupFrameView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let canvas, let (start, origins) = dragStart else { return }
-        let p = canvas.convert(event.locationInWindow, from: nil)
-        let dx = round(p.x - start.x), dy = round(p.y - start.y)
+        guard let canvas, dragStart != nil else { return }
         moved = true
+        follow(event.locationInWindow)
+        // 포인터가 보드 가장자리에 닿으면 화면을 밀면서 그룹도 계속 따라온다.
+        canvas.startEdgeScroll(margin: CGFloat(CanvasInput.moveEdgeMargin)) { [weak self] p in self?.follow(p) }
+    }
+
+    /// 포인터 자리(창 좌표)에 맞춰 그룹 틀과 안의 노드를 옮긴다.
+    private func follow(_ inWindow: NSPoint) {
+        guard let canvas, let (start, origins) = dragStart else { return }
+        let p = canvas.convert(inWindow, from: nil)
+        let dx = round(p.x - start.x), dy = round(p.y - start.y)
         for (id, o) in origins {
             if id == teamID { setFrameOrigin(NSPoint(x: o.x + dx, y: o.y + dy)) }
             else { canvas.nodeViews[id]?.setFrameOrigin(NSPoint(x: o.x + dx, y: o.y + dy)) }
@@ -150,6 +158,7 @@ final class GroupFrameView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        canvas?.stopEdgeScroll()
         guard let canvas, let (_, origins) = dragStart else { return }
         dragStart = nil
         for id in origins.keys { canvas.nodeViews[id]?.userMoving = false }
