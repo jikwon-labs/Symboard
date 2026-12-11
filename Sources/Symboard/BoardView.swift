@@ -296,6 +296,13 @@ final class CanvasView: NSView {
         addSubview(v, positioned: .below, relativeTo: nil)
         return v
     }()
+    /// 세션 배경은 연결선보다도 아래, 보드 맨 밑에 깐다.
+    private lazy var backdropView: BackdropView = {
+        let v = BackdropView(frame: bounds)
+        addSubview(v, positioned: .below, relativeTo: linksView)
+        return v
+    }()
+    private var hasBackdropView = false
     /// 빈 곳을 끌어 이동할 때 직전 마우스 위치(창 좌표). 누른 순간의 원점에 기대면, 끄는 중에
     /// 배율이 바뀔 때(에이전트가 띄운 콘솔로 glide) 옛 화면의 왼쪽 위 모서리로 튀었다. 그래서 직전과의 차이만큼만 옮긴다.
     private var panLast: NSPoint?
@@ -586,6 +593,7 @@ final class CanvasView: NSView {
     func layoutLinks() {
         guard let ws = workspace else { return }
         syncWireRoles(ws)
+        layoutBackdrops(ws)
         func rect(_ id: UUID) -> NSRect? {
             if let g = groupViews[id] { return g.collapsed ? g.frame : g.bodyRect }
             guard let v = nodeViews[id], !v.isHidden else { return nil }
@@ -630,6 +638,19 @@ final class CanvasView: NSView {
         arrowsView.updateArrows(arrows, obstacles: obstacles)
     }
 
+    /// 배경 색이 붙은 세션마다 트리 노드(보이는 것만)를 감싼 배경을 맞춘다. 배경이 하나도 없으면 층을 만들지 않는다.
+    private func layoutBackdrops(_ ws: Workspace) {
+        let roots = ws.nodes.compactMap { n in n.backdropHex.map { (id: n.id, hex: $0) } }
+        if roots.isEmpty && !hasBackdropView { return }
+        hasBackdropView = true
+        let links = ws.links ?? []
+        let areas = SessionBackdrop.areas(roots: roots, links: links) { id in
+            guard let v = nodeViews[id], !v.isHidden else { return nil }
+            return Rect(x: v.frame.minX, y: v.frame.minY, w: v.frame.width, h: v.frame.height)
+        }
+        backdropView.update(areas)
+    }
+
     func setGroup(_ teamID: UUID, collapsed: Bool) {
         model.mutateWorkspace(workspaceID) { ws in
             if let i = ws.teams.firstIndex(where: { $0.id == teamID }) { ws.teams[i].collapsed = collapsed }
@@ -648,6 +669,7 @@ final class CanvasView: NSView {
         let topFlat = ws.nodes.enumerated().filter { NodeView.isHeaderless($0.element.kind) }.map { $0.offset * 2 }.max() ?? -2
         let arrowRank = topFlat + 1
         let current = subviews.compactMap { v -> Int? in
+            if v is BackdropView { return -2 }
             if let l = v as? LinksView, l.isArrowLayer { return arrowRank }
             return rank[ObjectIdentifier(v)]
         }
@@ -658,6 +680,7 @@ final class CanvasView: NSView {
             let r = rb0.rank, arrowRank = rb0.arrow
             func rk(_ v: NSView) -> Int {
                 if v is InkOverlayView { return Int.max }
+                if v is BackdropView { return -2 }
                 if let l = v as? LinksView, l.isArrowLayer { return arrowRank }
                 return r[ObjectIdentifier(v)] ?? -1
             }

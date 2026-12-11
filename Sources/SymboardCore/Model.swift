@@ -234,6 +234,8 @@ public struct BoardNode: Codable, Equatable, Sendable, Identifiable {
 
     public var teamID: UUID?
     public var role: String?
+    /// 맨 위 콘솔에만 둔다: 이 콘솔의 세션(하위 콘솔·카드 포함) 뒤에 까는 배경 색. nil 이면 없음.
+    public var backdropHex: String?
     public var style: NodeStyle?
     public var events: [CalendarEvent]?
     public var shape: ShapeSpec?

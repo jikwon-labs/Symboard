@@ -287,6 +287,7 @@ final class NodeView: NSView {
             }
             linkItem.submenu = lsub
             menu.addItem(linkItem)
+            if model.node(nodeID)?.kind == .terminal { menu.addItem(backdropMenuItem(ws)) }
             let teamItem = NSMenuItem(title: L("Team"), action: nil, keyEquivalent: "")
             let sub = NSMenu()
             sub.addItem(ClosureMenuItem(title: L("None")) { [weak self] in self?.assignTeam(nil) })
@@ -335,6 +336,40 @@ final class NodeView: NSView {
             if w.links?.contains(where: { $0.from == nodeID && $0.to == target }) == true { return }
             w.links = (w.links ?? []) + [NodeLink(from: nodeID, to: target)]
         }
+        canvas?.layoutLinks()
+    }
+
+    /// 세션 배경 메뉴. 하위 콘솔에서 골라도 그 트리의 맨 위 콘솔에 붙인다.
+    private func backdropMenuItem(_ ws: Workspace) -> NSMenuItem {
+        let consoles = ws.nodes.filter { $0.kind == .terminal }.map { (id: $0.id, frame: $0.frame) }
+        let root = ConsoleOrder.root(of: nodeID, items: consoles, links: ws.links ?? [])
+        let current = ws.nodes.first { $0.id == root }?.backdropHex
+        let item = NSMenuItem(title: L("Session Background"), action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        let none = ClosureMenuItem(title: L("None")) { [weak self] in self?.setBackdrop(nil, root: root) }
+        none.state = current == nil ? .on : .off
+        sub.addItem(none)
+        sub.addItem(.separator())
+        for c in SessionBackdrop.colors {
+            let mi = ClosureMenuItem(title: L(c.name)) { [weak self] in self?.setBackdrop(c.hex, root: root) }
+            mi.image = Self.swatch(NSColor(hex: c.hex))
+            mi.state = current?.caseInsensitiveCompare(c.hex) == .orderedSame ? .on : .off
+            sub.addItem(mi)
+        }
+        item.submenu = sub
+        return item
+    }
+
+    private static func swatch(_ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 12, height: 12), flipped: false) { r in
+            color.setFill()
+            NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3).fill()
+            return true
+        }
+    }
+
+    private func setBackdrop(_ hex: String?, root: UUID) {
+        model.mutateNode(root) { $0.backdropHex = hex }
         canvas?.layoutLinks()
     }
 
