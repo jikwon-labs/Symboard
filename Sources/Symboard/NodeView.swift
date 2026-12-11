@@ -31,6 +31,7 @@ final class NodeView: NSView {
     let header = NodeHeaderView()
     private let resizeHandle = ResizeHandleView()
     /// 오케스트레이터 오른쪽 가장자리의 연결 손잡이. 끌어서 그룹·콘솔 위에 놓으면 연결하거나 끊는다.
+    /// 이미지 노드에도 붙는다(고른 동안만 보임): 콘솔 위에 놓으면 선으로 잇고 그 콘솔 입력 칸에 그림 경로를 넣는다.
     private let wirePort = WirePortView()
 
     var isSelected = false {
@@ -124,7 +125,7 @@ final class NodeView: NSView {
             addSubview(shield)
         }
         addSubview(resizeHandle)
-        if node.kind == .orchestrator {
+        if node.kind == .orchestrator || node.kind == .image {
             wirePort.nodeView = self
             addSubview(wirePort)
         }
@@ -233,6 +234,7 @@ final class NodeView: NSView {
             layer?.borderColor = Theme.accent.cgColor
             layer?.borderWidth = isSelected ? 1.5 : 0
             resizeHandle.isHidden = !isSelected
+            if wirePort.nodeView != nil { wirePort.isHidden = !isSelected }  // 이미지 노드: 고른 동안만 손잡이
             return
         }
         if lastStatus == .waiting {
@@ -1056,6 +1058,11 @@ final class WirePortView: NSView {
         // 콘솔이 스티커·숨은 콘솔과 겹치면 놓친 것으로 나오거나 그룹이 대신 연결됐다.
         let hit = canvas.subviews.reversed().compactMap { $0 as? NodeView }.first {
             $0.nodeID != nv.nodeID && !$0.isHidden && $0.frame.contains(p) && nv.model.node($0.nodeID)?.kind == .terminal
+        }
+        if nv.model.node(nv.nodeID)?.kind == .image {
+            if let v = hit { c.connectImage(nv.nodeID, to: v.nodeID) }
+            else { c.chrome.flash(L("Drop on a console to show it the image")) }
+            return
         }
         if let v = hit {
             let id = v.nodeID
