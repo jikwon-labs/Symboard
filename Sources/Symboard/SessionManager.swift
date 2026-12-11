@@ -142,6 +142,9 @@ final class SessionManager {
         let exists = spec.sessionID.map {
             LaunchPlanner.claudeSessionExists(sessionID: $0, cwd: spec.cwd, configDir: configDir)
         } ?? false
+        let forkSourceExists = spec.agent == .claude && spec.forkFrom.map {
+            LaunchPlanner.claudeSessionExists(sessionID: $0, cwd: spec.cwd, configDir: configDir)
+        } == true
         // 사람이 연 콘솔은 lead(일을 아래 새 콘솔에 나눠 맡김), 다른 콘솔이 연 콘솔은 worker(직접 함).
         // 플래그가 없던 예전 콘솔은 들어오는 spawned·handoff 선으로 가린다.
         let links = model.workspaceID(containing: s.nodeID).flatMap { id in model.state.workspaces.first { $0.id == id }?.links } ?? []
@@ -163,7 +166,7 @@ final class SessionManager {
             codexArgs = BoardTools.codexArgs(serverPath: exe, socketPath: model.boardTools.socketPath, nodeID: s.nodeID, role: role)
         }
         let plan = LaunchPlanner.plan(for: spec, nodeID: s.nodeID, statusFile: s.statusFile.path,
-                                      profile: profile, claudeSessionExists: exists, defaultShell: shell,
+                                      profile: profile, claudeSessionExists: exists, forkSourceExists: forkSourceExists, defaultShell: shell,
                                       claudeExtraArgs: claudeArgs, codexExtraArgs: codexArgs)
         if spec.agent == .claude { watchSessionID(s) }
         s.start(plan: plan, shell: shell)
@@ -185,7 +188,8 @@ final class SessionManager {
     /// 훅이 알려 준 claude 세션 id 를 노드에 남긴다(이어 하기가 그 id 를 쓴다).
     private func watchSessionID(_ s: TerminalSession) {
         s.onSessionID = { [weak self] sid in
-            guard let self, self.model.node(s.nodeID)?.terminal?.sessionID != sid else { return }
+            // 갈래 콘솔이 원본 id 를 받아 적으면 다음에 원본 대화를 그대로 이어 버린다. 원본 id 는 받지 않는다.
+            guard let self, let spec = self.model.node(s.nodeID)?.terminal, spec.sessionID != sid, spec.forkFrom != sid else { return }
             self.model.mutateNode(s.nodeID) { $0.terminal?.sessionID = sid }
         }
     }

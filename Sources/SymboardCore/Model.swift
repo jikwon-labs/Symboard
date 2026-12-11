@@ -107,6 +107,8 @@ public struct TerminalSpec: Codable, Equatable, Sendable {
     public var archived: ArchivedConsole?
     /// CEO 콘솔이거나 CEO 가 연 역할 콘솔이면 그 역할(18차, Crew.rawValue). 그 역할의 안내를 붙여 띄운다.
     public var crew: String?
+    /// 다른 claude 콘솔의 대화에서 갈라져 나온 콘솔이면 그 대화(원본 세션 id). 처음 띄울 때 그 기록을 복사해 이어 간다.
+    public var forkFrom: String?
 
     public init(agent: AgentKind, executable: String? = nil, extraArgs: [String] = [], cwd: String,
                 sessionID: String? = nil, hasLaunched: Bool = false, profileID: UUID? = nil, openedByAgent: Bool? = nil,
@@ -281,6 +283,8 @@ public struct NodeLink: Codable, Equatable, Sendable, Identifiable {
     public static let spawnedStyle = "spawned"
     /// 에이전트가 넘겨주기(hand_off)로 이은 선: 부른 콘솔 → 프롬프트 카드 → 새 콘솔(9차).
     public static let handoffStyle = "handoff"
+    /// 사람이 대화를 갈라 연 콘솔: 원본 콘솔 → 갈래 콘솔. 에이전트 사슬(chainStyles)에는 넣지 않는다(갈래도 사람이 쓰는 콘솔).
+    public static let forkStyle = "fork"
     public var label: String?
     public var colorHex: String?
     public init(id: UUID = UUID(), from: UUID, to: UUID, style: String? = nil, label: String? = nil, colorHex: String? = nil) {

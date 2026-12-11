@@ -364,7 +364,7 @@ extension MainWindowController {
     }
 
     /// 콘솔이 입력을 받을 수 있게 되면(시작 중이 아니면) 부른다. 셸은 프롬프트, claude·codex 는 첫 화면이 뜬 뒤.
-    private func whenReady(_ id: UUID, timeout: TimeInterval, started: Date = Date(), _ then: @escaping (NodeStatus?) -> Void) {
+    func whenReady(_ id: UUID, timeout: TimeInterval, started: Date = Date(), _ then: @escaping (NodeStatus?) -> Void) {
         let st = model.sessions.status(of: id)
         let waited = Date().timeIntervalSince(started)
         if model.node(id) == nil { then(nil); return }

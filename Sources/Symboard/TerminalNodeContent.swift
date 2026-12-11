@@ -24,6 +24,7 @@ final class TerminalNodeContent: NSObject, NodeContent {
             s.view.onScrolled = { [weak self, weak v = s.view] in
                 self?.container.bottomButton.isHidden = !(v?.isScrolledBack ?? false)
             }
+            s.view.contextMenuItems = { [weak self] in self?.bodyMenuItems() ?? [] }
             s.onExit = { [weak self] _ in self?.exitBanner.isHidden = false }
             if s.endedWhileAway && !s.running { exitBanner.isHidden = false }
         }
@@ -47,7 +48,7 @@ final class TerminalNodeContent: NSObject, NodeContent {
     private var resumeObserver: NSObjectProtocol?
 
     func menuItems() -> [NSMenuItem] {
-        [ClosureMenuItem(title: L("Restart Process")) { [weak self] in self?.restart() },
+        [ClosureMenuItem(title: L("Restart Process")) { [weak self] in self?.restart() }] + branchItems() + [
          ClosureMenuItem(title: L("Hand Off To...")) { [weak self] in
              guard let self else { return }
              self.model.handoff.begin(from: self.nodeID)
@@ -56,6 +57,32 @@ final class TerminalNodeContent: NSObject, NodeContent {
              guard let self else { return }
              (NSApp.delegate as? AppDelegate)?.windowController.newLoop(for: self.nodeID)
          }] + archiveItems() + permissionItems()
+    }
+
+    /// 본문 우클릭: 고른 글이 있으면 복사·갈래에서 묻기, 없으면 대화 갈래 열기.
+    private func bodyMenuItems() -> [NSMenuItem] {
+        let view = model.sessions.session(for: nodeID)?.view
+        let hasSelection = view?.selectionActive == true && view?.getSelection()?.isEmpty == false
+        var items: [NSMenuItem] = []
+        if hasSelection {
+            items.append(ClosureMenuItem(title: L("Copy")) { [weak view] in
+                guard let view else { return }
+                NSApp.sendAction(#selector(NSText.copy(_:)), to: view, from: nil)
+            })
+        }
+        return items + branchItems()
+    }
+
+    /// 대화 갈래(ConsoleBranch). 고른 글이 있으면 그 부분을 묻는 질문을 바로 보낸다.
+    private func branchItems() -> [NSMenuItem] {
+        guard let wc = (NSApp.delegate as? AppDelegate)?.windowController, wc.canBranch(nodeID) else { return [] }
+        let view = model.sessions.session(for: nodeID)?.view
+        let quote = view?.selectionActive == true ? view?.getSelection().flatMap { ConsoleFork.cleanQuote($0) } : nil
+        let title = quote == nil ? L("Branch Conversation") : L("Ask in a Branch")
+        return [ClosureMenuItem(title: title) { [weak self, weak wc] in
+            guard let self else { return }
+            wc?.branchConsole(from: self.nodeID, quote: quote)
+        }]
     }
 
     /// 보관(17차): 이 콘솔을 보관하고, 이 콘솔이 연 콘솔이 있으면 끝난 것을 한꺼번에 보관한다.

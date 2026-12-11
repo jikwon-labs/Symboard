@@ -29,6 +29,17 @@ final class SymTerminalView: TerminalView {
         super.viewDidMoveToWindow()
         if window != nil { onMovedToWindow?() }
     }
+
+    /// 본문 우클릭 메뉴 항목(대화 갈래 등). 비면 메뉴를 띄우지 않는다.
+    var contextMenuItems: (() -> [NSMenuItem])?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let items = contextMenuItems?() ?? []
+        guard !items.isEmpty else { return super.menu(for: event) }
+        let menu = NSMenu()
+        items.forEach(menu.addItem)
+        return menu
+    }
 }
 
 /// 노드 하나에 붙은 콘솔 프로세스와 그 상태. 프로세스는 앱 안(LocalLink) 또는 agentd(RemoteLink)에 있다.

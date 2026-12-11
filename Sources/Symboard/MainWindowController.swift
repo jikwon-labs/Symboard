@@ -1606,7 +1606,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSPopove
     func sideFrame(w: Double, h: Double, near: UUID?) -> Rect {
         let ws = model.selectedWorkspace
         guard let near, var ref = ws.nodes.first(where: { $0.id == near })?.frame else { return besideFrame(w: w, h: h, near: near) }
-        let childIDs = Set((ws.links ?? []).filter { $0.from == near && $0.style == NodeLink.spawnedStyle }.map(\.to))
+        let childIDs = Set((ws.links ?? []).filter { $0.from == near && ($0.style == NodeLink.spawnedStyle || $0.style == NodeLink.forkStyle) }.map(\.to))
         let own = ws.nodes.filter { childIDs.contains($0.id) }.map(\.frame)
         let obstacles = CanvasLayout.obstacles(nodes: ws.nodes, teams: ws.teams) + reservedAreas.values
         if let box = obstacles.first(where: { $0.x <= ref.x && $0.y <= ref.y && $0.x + $0.w >= ref.x + ref.w && $0.y + $0.h >= ref.y + ref.h }) {

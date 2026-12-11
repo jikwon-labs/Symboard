@@ -69,8 +69,9 @@ public enum LaunchPlanner {
 
     /// - Parameters:
     ///   - claudeSessionExists: claude 세션 기록이 디스크에 있는지. 없으면 --resume 대신 같은 id 로 새로 시작한다.
+    ///   - forkSourceExists: 갈래 콘솔(spec.forkFrom)의 원본 대화 기록이 디스크에 있는지.
     public static func plan(for spec: TerminalSpec, nodeID: UUID, statusFile: String,
-                            profile: AccountProfile?, claudeSessionExists: Bool,
+                            profile: AccountProfile?, claudeSessionExists: Bool, forkSourceExists: Bool = false,
                             defaultShell: String, claudeExtraArgs: [String] = [], codexExtraArgs: [String] = []) -> LaunchPlan {
         var env: [String: String] = [
             "SYMBOARD_NODE_ID": nodeID.uuidString,
@@ -99,6 +100,13 @@ public enum LaunchPlanner {
                                   environment: env, cwd: spec.cwd, isResume: true, sessionID: sid)
             }
             let sid = spec.sessionID ?? UUID().uuidString.lowercased()
+            // 갈래 콘솔: 자기 기록이 아직 없으면 원본 대화를 복사해 새 id 로 시작한다(원본은 그대로).
+            // 첫 질문을 보내기 전에 다시 띄워도 기록이 없으니 다시 복사한다.
+            if let source = spec.forkFrom, source != sid, forkSourceExists {
+                return LaunchPlan(command: ["claude", "--resume", source, "--fork-session", "--session-id", sid, "--settings", settings]
+                                  + claudeExtraArgs + spec.extraArgs,
+                                  environment: env, cwd: spec.cwd, isResume: false, sessionID: sid)
+            }
             return LaunchPlan(command: ["claude", "--session-id", sid, "--settings", settings] + claudeExtraArgs + spec.extraArgs,
                               environment: env, cwd: spec.cwd, isResume: false, sessionID: sid)
 
